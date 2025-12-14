@@ -1,0 +1,121 @@
+// auth stuff https://medium.com/codex/securing-the-net-9-app-signup-login-jwt-refresh-tokens-and-role-based-access-with-postgresql-43df24fd0ba2
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Rezervacie.Api.Data;
+using Microsoft.OpenApi;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Add services to the container.
+string connectionString = builder.Configuration.GetConnectionString("default");
+builder.Services.AddDbContext<AuthDbContext>(options => options.UseNpgsql(connectionString));
+
+builder.Services.AddAuthorization();
+
+// Authentication
+// builder.Services.AddAuthentication(options =>
+//     {
+//         options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
+//         options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+//         options.DefaultScheme = JwtBearerDefaults.AuthenticationScheme;
+//     }
+//  )
+//    .AddJwtBearer(options =>
+//      {
+//          options.SaveToken = true;
+//          options.RequireHttpsMetadata = false;
+//          options.TokenValidationParameters = new TokenValidationParameters
+//          {
+//              ValidateIssuer = true,
+//              ValidateAudience = true,
+//              ValidAudience = builder.Configuration["JWT:ValidAudience"],
+//              ValidIssuer = builder.Configuration["JWT:ValidIssuer"],
+//              ClockSkew = TimeSpan.Zero,
+//              IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(builder.Configuration["JWT:Secret"]))
+//          };
+//          if (builder.Environment.IsDevelopment())
+//          {
+//              options.Events = new JwtBearerEvents
+//              {
+//                  OnAuthenticationFailed = context =>
+//                  {
+//                      context.Response.Headers.Add("X-Debug-Error", context.Exception.Message);
+//                      return Task.CompletedTask;
+//                  }
+//              };
+//          }
+//      }
+//     );
+
+// For Identity
+builder.Services.AddIdentityApiEndpoints<IdentityUser>()
+                .AddRoles<IdentityRole>()
+                .AddEntityFrameworkStores<AuthDbContext>();
+                // .AddDefaultTokenProviders();
+// builder.Services.AddIdentityCore<ApplicationUser>()
+//                 .AddRoles<IdentityRole>()
+//                 .AddEntityFrameworkStores<AppDbContext>()
+//                 .AddDefaultTokenProviders();
+
+// Suppress redirect to login for API
+// builder.Services.ConfigureApplicationCookie(options =>
+// {
+//     options.Events.OnRedirectToLogin = context =>
+//     {
+//         context.Response.StatusCode = 401;
+//         return Task.CompletedTask;
+//     };
+// });
+
+// builder.Services.AddScoped<ITokenService, TokenService>();
+
+builder.Services.AddControllers();
+// Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
+builder.Services.AddOpenApi();
+builder.Services.AddSwaggerGen(option =>
+{
+    option.SwaggerDoc("v1", new Microsoft.OpenApi.OpenApiInfo
+    {
+        Title = "Rezervacie.Api",
+        Version = "v1"
+    });
+
+    option.AddSecurityDefinition("Bearer", new Microsoft.OpenApi.OpenApiSecurityScheme
+    {
+        In = Microsoft.OpenApi.ParameterLocation.Header,
+        Description = "Please enter a valid token",
+        Name = "Authorization",
+        Type = Microsoft.OpenApi.SecuritySchemeType.Http,
+        BearerFormat = "JWT",
+        Scheme = "Bearer"
+    });
+
+    option.AddSecurityRequirement((doc) => new OpenApiSecurityRequirement()
+    {
+        [new OpenApiSecuritySchemeReference("Bearer", doc)] = ["readAccess", "writeAccess"]
+    });
+});
+
+
+var app = builder.Build();
+
+app.MapIdentityApi<IdentityUser>();
+
+// Configure the HTTP request pipeline.
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
+
+app.UseHttpsRedirection();
+
+// Use these middlewares before app.MapControllers()
+
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapControllers();
+
+app.Run();
