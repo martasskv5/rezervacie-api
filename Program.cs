@@ -8,7 +8,7 @@ var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
 string connectionString = builder.Configuration.GetConnectionString("default");
-builder.Services.AddDbContext<AuthDbContext>(options => options.UseNpgsql(connectionString));
+builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseNpgsql(connectionString));
 
 builder.Services.AddAuthorization();
 
@@ -50,7 +50,7 @@ builder.Services.AddAuthorization();
 // For Identity
 builder.Services.AddIdentityApiEndpoints<IdentityUser>()
                 .AddRoles<IdentityRole>()
-                .AddEntityFrameworkStores<AuthDbContext>();
+                .AddEntityFrameworkStores<ApplicationDbContext>();
                 // .AddDefaultTokenProviders();
 // builder.Services.AddIdentityCore<ApplicationUser>()
 //                 .AddRoles<IdentityRole>()
