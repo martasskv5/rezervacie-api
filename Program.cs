@@ -116,6 +116,8 @@ app.UseHttpsRedirection();
 app.UseAuthentication();
 app.UseAuthorization();
 
+app.MapGet("/", () => Results.Ok(new { status = "ok", service = "rezervacie-api", timestamp = DateTime.UtcNow }));
+
 app.MapControllers();
 
 app.Run();
