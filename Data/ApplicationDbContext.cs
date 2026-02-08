@@ -1,13 +1,13 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Rezervacie.Api.Models;
 using Rezervacie.Api.Models.DTOs;
 using Rezervacie.Api.Models.Tables;
 
 namespace Rezervacie.Api.Data
 {
-    // public class AppDbContext : IdentityDbContext<ApplicationUser>
-    public class ApplicationDbContext : IdentityDbContext<IdentityUser>
+    public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     {
         public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options) : base(options)
         {

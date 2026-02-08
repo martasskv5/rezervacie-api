@@ -2,6 +2,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Rezervacie.Api.Data;
+using Rezervacie.Api.Models;
 using Microsoft.OpenApi;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -48,7 +49,7 @@ builder.Services.AddAuthorization();
 //     );
 
 // For Identity
-builder.Services.AddIdentityApiEndpoints<IdentityUser>()
+builder.Services.AddIdentityApiEndpoints<ApplicationUser>()
                 .AddRoles<IdentityRole>()
                 .AddEntityFrameworkStores<ApplicationDbContext>();
                 // .AddDefaultTokenProviders();
@@ -61,7 +62,7 @@ builder.Services.Configure<IdentityOptions>(options =>
 
 // Email sender service
 builder.Services.AddHttpClient();
-builder.Services.AddSingleton<Microsoft.AspNetCore.Identity.IEmailSender<IdentityUser>, Rezervacie.Api.Services.EmailSender>();
+builder.Services.AddSingleton<Microsoft.AspNetCore.Identity.IEmailSender<ApplicationUser>, Rezervacie.Api.Services.EmailSender>();
 
 // builder.Services.AddIdentityCore<ApplicationUser>()
 //                 .AddRoles<IdentityRole>()
@@ -91,6 +92,18 @@ builder.Services.AddSwaggerGen(option =>
         Version = "v1"
     });
 
+    // Exclude Identity API register endpoint to avoid conflict with custom AuthController
+    option.DocInclusionPredicate((docName, apiDesc) =>
+    {
+        // Exclude the MapIdentityApi /register endpoint
+        if (apiDesc.RelativePath == "register" && apiDesc.HttpMethod == "POST")
+        {
+            // Only include if it's from our AuthController
+            return apiDesc.ActionDescriptor.DisplayName?.Contains("AuthController") ?? false;
+        }
+        return true;
+    });
+
     option.AddSecurityDefinition("Bearer", new Microsoft.OpenApi.OpenApiSecurityScheme
     {
         In = Microsoft.OpenApi.ParameterLocation.Header,
@@ -110,7 +123,8 @@ builder.Services.AddSwaggerGen(option =>
 
 var app = builder.Build();
 
-app.MapIdentityApi<IdentityUser>();
+// Map Identity API endpoints (login, refresh, etc.) - /register is overridden by AuthController
+app.MapIdentityApi<ApplicationUser>();
 
 // Configure the HTTP request pipeline.
 // if (app.Environment.IsDevelopment())

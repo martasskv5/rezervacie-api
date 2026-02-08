@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
+using Rezervacie.Api.Models;
 using System.Text;
 
 namespace Rezervacie.Api.Controllers;
@@ -9,12 +10,12 @@ namespace Rezervacie.Api.Controllers;
 [ApiController]
 public class EmailConfirmationController : ControllerBase
 {
-    private readonly UserManager<IdentityUser> _userManager;
+    private readonly UserManager<ApplicationUser> _userManager;
     private readonly ILogger<EmailConfirmationController> _logger;
     private readonly IConfiguration _configuration;
 
     public EmailConfirmationController(
-        UserManager<IdentityUser> userManager,
+        UserManager<ApplicationUser> userManager,
         ILogger<EmailConfirmationController> logger,
         IConfiguration configuration)
     {
