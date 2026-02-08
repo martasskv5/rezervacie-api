@@ -52,6 +52,17 @@ builder.Services.AddIdentityApiEndpoints<IdentityUser>()
                 .AddRoles<IdentityRole>()
                 .AddEntityFrameworkStores<ApplicationDbContext>();
                 // .AddDefaultTokenProviders();
+
+builder.Services.Configure<IdentityOptions>(options =>
+{
+    // Vyžadovať potvrdený e-mail pre úspešné prihlásenie
+    options.SignIn.RequireConfirmedEmail = true;
+});
+
+// Email sender service
+builder.Services.AddHttpClient();
+builder.Services.AddSingleton<Microsoft.AspNetCore.Identity.IEmailSender<IdentityUser>, Rezervacie.Api.Services.EmailSender>();
+
 // builder.Services.AddIdentityCore<ApplicationUser>()
 //                 .AddRoles<IdentityRole>()
 //                 .AddEntityFrameworkStores<AppDbContext>()
