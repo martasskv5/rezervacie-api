@@ -4,7 +4,6 @@ using Microsoft.EntityFrameworkCore;
 using Rezervacie.Api.Data;
 using Rezervacie.Api.Models;
 using Microsoft.OpenApi;
-
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
