@@ -94,14 +94,20 @@ public class EmailSender : IEmailSender<ApplicationUser>
 
     public async Task SendPasswordResetCodeAsync(ApplicationUser user, string email, string resetCode)
     {
+        var resetBaseUrl = _configuration["Email:PasswordResetUrl"] ?? "http://localhost:4200/auth/reset-password";
+
+        var resetLink = $"{resetBaseUrl}?email={Uri.EscapeDataString(email)}&code={Uri.EscapeDataString(resetCode)}";
+
         var subject = "Kód na obnovenie hesla";
         var htmlMessage = $@"
             <html>
             <body>
                 <h2>Kód na obnovenie hesla</h2>
                 <p>Dobrý deň {email},</p>
-                <p>Váš kód na obnovenie hesla je: <strong>{resetCode}</strong></p>
-                <p>Tento kód zadajte do formulára na obnovenie hesla.</p>
+                <p>Pre obnovenie hesla kliknite na nasledujúci odkaz:</p>
+                <p><a href='{resetLink}'>Obnoviť heslo</a></p>
+                <p>Alebo skopírujte tento odkaz do prehliadača:</p>
+                <p>{resetLink}</p>
                 <p>Ak ste nepožiadali o obnovenie hesla, ignorujte tento e-mail.</p>
                 <br/>
                 <p>S pozdravom,<br/>Tím rezervácií</p>
