@@ -43,7 +43,7 @@ public class EmailSender : IEmailSender<ApplicationUser>
         
         // Build our custom confirmation link pointing to our GET endpoint
         var baseUrl = _configuration["Email:BaseUrl"] ?? $"{uri.Scheme}://{uri.Authority}";
-        var customLink = $"{baseUrl}/api/EmailConfirmation/confirm?userId={Uri.EscapeDataString(userId)}&code={Uri.EscapeDataString(code)}";
+        var customLink = $"{baseUrl}/EmailConfirmation/confirm?userId={Uri.EscapeDataString(userId)}&code={Uri.EscapeDataString(code)}";
         
         _logger.LogInformation("Custom confirmation link: {Link}", customLink);
         
