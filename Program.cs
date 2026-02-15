@@ -3,7 +3,11 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Rezervacie.Api.Data;
 using Rezervacie.Api.Models;
+using Rezervacie.Api.Services;
 using Microsoft.OpenApi;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.IdentityModel.Tokens;
+using System.Text;
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
@@ -12,40 +16,38 @@ builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseNpgsql
 
 builder.Services.AddAuthorization();
 
-// Authentication
-// builder.Services.AddAuthentication(options =>
-//     {
-//         options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
-//         options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
-//         options.DefaultScheme = JwtBearerDefaults.AuthenticationScheme;
-//     }
-//  )
-//    .AddJwtBearer(options =>
-//      {
-//          options.SaveToken = true;
-//          options.RequireHttpsMetadata = false;
-//          options.TokenValidationParameters = new TokenValidationParameters
-//          {
-//              ValidateIssuer = true,
-//              ValidateAudience = true,
-//              ValidAudience = builder.Configuration["JWT:ValidAudience"],
-//              ValidIssuer = builder.Configuration["JWT:ValidIssuer"],
-//              ClockSkew = TimeSpan.Zero,
-//              IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(builder.Configuration["JWT:Secret"]))
-//          };
-//          if (builder.Environment.IsDevelopment())
-//          {
-//              options.Events = new JwtBearerEvents
-//              {
-//                  OnAuthenticationFailed = context =>
-//                  {
-//                      context.Response.Headers.Add("X-Debug-Error", context.Exception.Message);
-//                      return Task.CompletedTask;
-//                  }
-//              };
-//          }
-//      }
-//     );
+// Authentication - JWT Bearer
+builder.Services.AddAuthentication(options =>
+{
+    options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
+    options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+    options.DefaultScheme = JwtBearerDefaults.AuthenticationScheme;
+})
+.AddJwtBearer(options =>
+{
+    options.SaveToken = true;
+    options.RequireHttpsMetadata = false;
+    options.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuer = true,
+        ValidateAudience = true,
+        ValidAudience = builder.Configuration["JWT:ValidAudience"],
+        ValidIssuer = builder.Configuration["JWT:ValidIssuer"],
+        ClockSkew = TimeSpan.Zero,
+        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(builder.Configuration["JWT:Secret"]))
+    };
+    if (builder.Environment.IsDevelopment())
+    {
+        options.Events = new JwtBearerEvents
+        {
+            OnAuthenticationFailed = context =>
+            {
+                context.Response.Headers.Add("X-Debug-Error", context.Exception.Message);
+                return Task.CompletedTask;
+            }
+        };
+    }
+});
 
 // For Identity
 builder.Services.AddIdentityApiEndpoints<ApplicationUser>()
@@ -62,6 +64,7 @@ builder.Services.Configure<IdentityOptions>(options =>
 // Email sender service
 builder.Services.AddHttpClient();
 builder.Services.AddSingleton<Microsoft.AspNetCore.Identity.IEmailSender<ApplicationUser>, Rezervacie.Api.Services.EmailSender>();
+builder.Services.AddSingleton<TwoFactorAuthenticationService>();
 
 // builder.Services.AddIdentityCore<ApplicationUser>()
 //                 .AddRoles<IdentityRole>()
@@ -78,7 +81,7 @@ builder.Services.AddSingleton<Microsoft.AspNetCore.Identity.IEmailSender<Applica
 //     };
 // });
 
-// builder.Services.AddScoped<ITokenService, TokenService>();
+builder.Services.AddScoped<ITokenService, TokenService>();
 
 builder.Services.AddControllers();
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
@@ -96,6 +99,11 @@ builder.Services.AddSwaggerGen(option =>
     {
         // Exclude the MapIdentityApi /register endpoint
         if (apiDesc.RelativePath == "register" && apiDesc.HttpMethod == "POST")
+        {
+            // Only include if it's from our AuthController
+            return apiDesc.ActionDescriptor.DisplayName?.Contains("AuthController") ?? false;
+        }
+        if (apiDesc.RelativePath == "login" && apiDesc.HttpMethod == "POST")
         {
             // Only include if it's from our AuthController
             return apiDesc.ActionDescriptor.DisplayName?.Contains("AuthController") ?? false;
@@ -122,7 +130,7 @@ builder.Services.AddSwaggerGen(option =>
 
 var app = builder.Build();
 
-// Map Identity API endpoints (login, refresh, etc.) - /register is overridden by AuthController
+// Map Identity API endpoints (login, refresh, etc.) - COMMENTED OUT: using custom AuthController.Login instead
 app.MapIdentityApi<ApplicationUser>();
 
 // Configure the HTTP request pipeline.

@@ -5,4 +5,9 @@ namespace Rezervacie.Api.Models;
 public class ApplicationUser : IdentityUser
 {
     public string Name { get; set; } = string.Empty;
+    
+    /// <summary>
+    /// Stores the TOTP secret key for 2FA - should be encrypted in production
+    /// </summary>
+    public string? TwoFactorSecretKey { get; set; }
 }
