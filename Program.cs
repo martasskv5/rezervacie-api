@@ -42,7 +42,12 @@ builder.Services.AddAuthentication(options =>
         {
             OnAuthenticationFailed = context =>
             {
-                context.Response.Headers.Add("X-Debug-Error", context.Exception.Message);
+                // Sanitize error message - remove newlines and control characters
+                var sanitizedMessage = context.Exception.Message
+                    .Replace("\n", " ")
+                    .Replace("\r", " ")
+                    .Replace("\t", " ");
+                context.Response.Headers.Add("X-Debug-Error", sanitizedMessage);
                 return Task.CompletedTask;
             }
         };
@@ -94,23 +99,6 @@ builder.Services.AddSwaggerGen(option =>
         Version = "v1"
     });
 
-    // Exclude Identity API register endpoint to avoid conflict with custom AuthController
-    option.DocInclusionPredicate((docName, apiDesc) =>
-    {
-        // Exclude the MapIdentityApi /register endpoint
-        if (apiDesc.RelativePath == "register" && apiDesc.HttpMethod == "POST")
-        {
-            // Only include if it's from our AuthController
-            return apiDesc.ActionDescriptor.DisplayName?.Contains("AuthController") ?? false;
-        }
-        if (apiDesc.RelativePath == "login" && apiDesc.HttpMethod == "POST")
-        {
-            // Only include if it's from our AuthController
-            return apiDesc.ActionDescriptor.DisplayName?.Contains("AuthController") ?? false;
-        }
-        return true;
-    });
-
     option.AddSecurityDefinition("Bearer", new Microsoft.OpenApi.OpenApiSecurityScheme
     {
         In = Microsoft.OpenApi.ParameterLocation.Header,
@@ -130,8 +118,8 @@ builder.Services.AddSwaggerGen(option =>
 
 var app = builder.Build();
 
-// Map Identity API endpoints (login, refresh, etc.) - COMMENTED OUT: using custom AuthController.Login instead
-app.MapIdentityApi<ApplicationUser>();
+// Map Identity API endpoints (login, refresh, etc.) - COMMENTED OUT: using custom AuthController endpoints instead
+// app.MapIdentityApi<ApplicationUser>();
 
 // Configure the HTTP request pipeline.
 // if (app.Environment.IsDevelopment())
