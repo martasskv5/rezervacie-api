@@ -110,14 +110,22 @@ stages:
           - script: |
               echo "🚚 Copying published files to $(targetDir)..."
               cd $(Pipeline.Workspace)/$(artifactName)
+              echo "📋 Contents:"
+              ls -la
               # Extract if zipped
-              if [ -f "*.zip" ]; then
+              if ls *.zip 1> /dev/null 2>&1; then
+                echo "🗜️  Found ZIP file, extracting..."
                 unzip -q *.zip -d extracted
+                echo "Extracted contents:"
+                ls -la extracted/
                 cp -r extracted/* $(targetDir)/
               else
+                echo "📄 No ZIP file found, copying files directly..."
                 cp -r * $(targetDir)/
               fi
               echo "✅ Files copied successfully"
+              echo "Target directory contents:"
+              ls -la $(targetDir)
             displayName: 'Deploy files'
 
           - script: |
