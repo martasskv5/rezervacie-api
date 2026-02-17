@@ -99,7 +99,7 @@ stages:
               sudo systemctl stop $(serviceFile) || true
               sleep 2
             displayName: 'Stop service'
-            continueOnError: "true"
+            continueOnError: true
 
           - script: |
               echo "📁 Preparing target directory..."
@@ -112,15 +112,19 @@ stages:
               cd $(Pipeline.Workspace)/$(artifactName)
               echo "📋 Contents:"
               ls -la
+              echo "🧹 Cleaning target directory..."
+              sudo rm -rf $(targetDir)/*
               # Extract if zipped
               if ls *.zip 1> /dev/null 2>&1; then
                 echo "🗜️  Found ZIP file, extracting..."
                 unzip -q *.zip -d extracted
                 echo "Extracted contents:"
                 ls -la extracted/
+                find extracted -maxdepth 1 -name "*.zip" -delete
                 cp -r extracted/* $(targetDir)/
               else
                 echo "📄 No ZIP file found, copying files directly..."
+                find . -maxdepth 1 -name "*.zip" -delete
                 cp -r * $(targetDir)/
               fi
               echo "✅ Files copied successfully"
