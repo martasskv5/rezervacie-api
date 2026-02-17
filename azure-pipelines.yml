@@ -113,7 +113,7 @@ stages:
               echo "📋 Contents:"
               ls -la
               echo "🧹 Cleaning target directory..."
-              sudo rm -rf $(targetDir)/*
+              rm -rf $(targetDir)/*
               # Extract if zipped
               if ls *.zip 1> /dev/null 2>&1; then
                 echo "🗜️  Found ZIP file, extracting..."
