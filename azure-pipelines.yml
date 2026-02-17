@@ -122,9 +122,10 @@ stages:
 
           - script: |
               echo "🔄 Restarting $(serviceFile) service..."
-              sudo systemctl daemon-reload
-              sudo systemctl enable $(serviceFile)
-              sudo systemctl start $(serviceFile)
+              # sudo systemctl daemon-reload
+              # sudo systemctl enable $(serviceFile)
+              # sudo systemctl start $(serviceFile)
+              sudo systemctl restart $(serviceFile)
               sleep 2
               echo "📊 Service status:"
               sudo systemctl status $(serviceFile) --no-pager
