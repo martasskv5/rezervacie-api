@@ -128,7 +128,7 @@ stages:
               sudo systemctl restart $(serviceFile)
               sleep 2
               echo "📊 Service status:"
-              sudo systemctl status $(serviceFile) --no-pager
+              sudo systemctl status $(serviceFile) | cat
             displayName: 'Start and enable service'
 
           - script: |
