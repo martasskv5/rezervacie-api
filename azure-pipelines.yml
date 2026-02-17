@@ -114,8 +114,12 @@ stages:
               ls -la
               echo "🧹 Cleaning target directory..."
               rm -rf $(targetDir)/*
-              echo "📄 Copying files directly..."
-              cp -r * $(targetDir)/
+              echo "📄 Copying publish output..."
+              if [ -d "s" ]; then
+                cp -r s/* $(targetDir)/
+              else
+                cp -r * $(targetDir)/
+              fi
               echo "✅ Files copied successfully"
               echo "Target directory contents:"
               ls -la $(targetDir)
