@@ -77,63 +77,60 @@ stages:
     dependsOn: Build
     condition: succeeded()
     jobs:
-      - deployment: DeployToDev
+      - job: DeployToDev
         displayName: 'Deploy to Development'
-        strategy:
-          runOnce:
-            deploy:
-              steps:
-                - task: DownloadBuildArtifacts@1
-                  displayName: 'Download artifacts'
-                  inputs:
-                    buildType: 'current'
-                    downloadType: 'single'
-                    artifactName: $(artifactName)
-                    downloadPath: '$(Pipeline.Workspace)'
+        steps:
+          - task: DownloadBuildArtifacts@1
+            displayName: 'Download artifacts'
+            inputs:
+              buildType: 'current'
+              downloadType: 'single'
+              artifactName: $(artifactName)
+              downloadPath: '$(Pipeline.Workspace)'
 
-                - script: |
-                    cd $(Pipeline.Workspace)/$(artifactName)
-                    echo "📦 Artifact contents:"
-                    find . -type f | head -20
-                  displayName: 'List artifacts'
+          - script: |
+              cd $(Pipeline.Workspace)/$(artifactName)
+              echo "📦 Artifact contents:"
+              find . -type f | head -20
+            displayName: 'List artifacts'
 
-                - script: |
-                    echo "🛑 Stopping $(serviceFile) service..."
-                    sudo systemctl stop $(serviceFile) || true
-                    sleep 2
-                  displayName: 'Stop service'
-                  continueOnError: "true"
+          - script: |
+              echo "🛑 Stopping $(serviceFile) service..."
+              sudo systemctl stop $(serviceFile) || true
+              sleep 2
+            displayName: 'Stop service'
+            continueOnError: "true"
 
-                - script: |
-                    echo "📁 Preparing target directory..."
-                    sudo mkdir -p $(targetDir)
-                    sudo chown $USER:$USER $(targetDir) || true
-                  displayName: 'Prepare target directory'
+          - script: |
+              echo "📁 Preparing target directory..."
+              sudo mkdir -p $(targetDir)
+              sudo chown $USER:$USER $(targetDir) || true
+            displayName: 'Prepare target directory'
 
-                - script: |
-                    echo "🚚 Copying published files to $(targetDir)..."
-                    cd $(Pipeline.Workspace)/$(artifactName)
-                    # Extract if zipped
-                    if [ -f "*.zip" ]; then
-                      unzip -q *.zip -d extracted
-                      cp -r extracted/* $(targetDir)/
-                    else
-                      cp -r * $(targetDir)/
-                    fi
-                    echo "✅ Files copied successfully"
-                  displayName: 'Deploy files'
+          - script: |
+              echo "🚚 Copying published files to $(targetDir)..."
+              cd $(Pipeline.Workspace)/$(artifactName)
+              # Extract if zipped
+              if [ -f "*.zip" ]; then
+                unzip -q *.zip -d extracted
+                cp -r extracted/* $(targetDir)/
+              else
+                cp -r * $(targetDir)/
+              fi
+              echo "✅ Files copied successfully"
+            displayName: 'Deploy files'
 
-                - script: |
-                    echo "🔄 Restarting $(serviceFile) service..."
-                    # sudo systemctl daemon-reload
-                    sudo systemctl enable $(serviceFile)
-                    sudo systemctl start $(serviceFile)
-                    sleep 2
-                    echo "📊 Service status:"
-                    sudo systemctl status $(serviceFile) --no-pager
-                  displayName: 'Start and enable service'
+          - script: |
+              echo "🔄 Restarting $(serviceFile) service..."
+              sudo systemctl daemon-reload
+              sudo systemctl enable $(serviceFile)
+              sudo systemctl start $(serviceFile)
+              sleep 2
+              echo "📊 Service status:"
+              sudo systemctl status $(serviceFile) --no-pager
+            displayName: 'Start and enable service'
 
-                - script: |
-                    echo "✅ Deployment completed!"
-                    echo "App running at: http://localhost:5000"
-                  displayName: 'Deployment summary'
+          - script: |
+              echo "✅ Deployment completed!"
+              echo "App running at: http://localhost:5000"
+            displayName: 'Deployment summary'
