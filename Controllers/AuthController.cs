@@ -304,6 +304,129 @@ public class AuthController : ControllerBase
         }
     }
 
+    [HttpPost("forgotPassword")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult> ForgotPassword([FromBody] ForgotPasswordRequest request)
+    {
+        if (!ModelState.IsValid)
+        {
+            return BadRequest(ModelState);
+        }
+
+        var user = await _userManager.FindByEmailAsync(request.Email);
+        
+        // Don't reveal if user exists or not for security reasons
+        if (user == null)
+        {
+            _logger.LogWarning("Password reset requested for non-existent email: {Email}", request.Email);
+            return Ok(new { message = "Ak účet existuje, e-mail s inštrukciami na resetovanie hesla bol odoslaný." });
+        }
+
+        // Check if email is confirmed
+        if (!user.EmailConfirmed)
+        {
+            _logger.LogWarning("Password reset requested for unconfirmed email: {Email}", request.Email);
+            return Ok(new { message = "Ak účet existuje, e-mail s inštrukciami na resetovanie hesla bol odoslaný." });
+        }
+
+        // Generate password reset token
+        var resetToken = await _userManager.GeneratePasswordResetTokenAsync(user);
+        var baseUrl = _configuration["Email:BaseUrl"] ?? $"{Request.Scheme}://{Request.Host}";
+
+        // Create reset link
+        var resetLink = $"{baseUrl}/reset-password?code={Uri.EscapeDataString(resetToken)}&email={Uri.EscapeDataString(user.Email!)}";
+
+        // Send email via the IEmailSender service
+        var emailSender = HttpContext.RequestServices.GetRequiredService<IEmailSender<ApplicationUser>>();
+        await emailSender.SendPasswordResetCodeAsync(user, user.Email!, resetToken);
+
+        _logger.LogInformation("Password reset email sent to {Email}", request.Email);
+
+        return Ok(new { message = "Ak účet existuje, e-mail s inštrukciami na resetovanie hesla bol odoslaný." });
+    }
+
+    [HttpPost("resetPassword")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult> ResetPassword([FromBody] ResetPasswordRequest request)
+    {
+        if (!ModelState.IsValid)
+        {
+            return BadRequest(ModelState);
+        }
+
+        // Find user by email if provided, otherwise we need to decode the token to get the user
+        ApplicationUser? user = null;
+        
+        if (!string.IsNullOrEmpty(request.Email))
+        {
+            user = await _userManager.FindByEmailAsync(request.Email);
+        }
+
+        if (user == null)
+        {
+            _logger.LogWarning("Password reset attempted with invalid email or token");
+            return BadRequest(new { message = "Neplatný token alebo e-mail." });
+        }
+
+        // Reset the password using the token
+        var result = await _userManager.ResetPasswordAsync(user, request.ResetCode, request.NewPassword);
+
+        if (!result.Succeeded)
+        {
+            var errors = result.Errors.Select(e => e.Description).ToList();
+            _logger.LogWarning("Password reset failed for user {Email}: {Errors}", user.Email, string.Join(", ", errors));
+            return BadRequest(new { message = "Resetovanie hesla zlyhalo.", errors });
+        }
+
+        _logger.LogInformation("Password successfully reset for user {Email}", user.Email);
+
+        return Ok(new { message = "Heslo bolo úspešne zmenené. Môžete sa teraz prihlásiť s novým heslom." });
+    }
+
+    [HttpPost("resendVerificationEmail")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult> ResendVerificationEmail([FromBody] ResendVerificationEmailRequest request)
+    {
+        if (!ModelState.IsValid)
+        {
+            return BadRequest(ModelState);
+        }
+
+        var user = await _userManager.FindByEmailAsync(request.Email);
+
+        // Don't reveal if user exists or not for security reasons
+        if (user == null)
+        {
+            _logger.LogWarning("Verification email resend requested for non-existent email: {Email}", request.Email);
+            return Ok(new { message = "Ak účet existuje a nie je overený, overovací e-mail bol odoslaný." });
+        }
+
+        // Check if email is already confirmed
+        if (user.EmailConfirmed)
+        {
+            _logger.LogInformation("Verification email resend requested for already confirmed email: {Email}", request.Email);
+            return Ok(new { message = "Ak účet existuje a nie je overený, overovací e-mail bol odoslaný." });
+        }
+
+        // Generate new confirmation token
+        var code = await _userManager.GenerateEmailConfirmationTokenAsync(user);
+        var baseUrl = _configuration["Email:BaseUrl"] ?? $"{Request.Scheme}://{Request.Host}";
+
+        // Create confirmation link
+        var confirmationLink = $"{baseUrl}/api/EmailConfirmation/confirm?userId={Uri.EscapeDataString(user.Id)}&code={Uri.EscapeDataString(code)}";
+
+        // Send email via the IEmailSender service
+        var emailSender = HttpContext.RequestServices.GetRequiredService<IEmailSender<ApplicationUser>>();
+        await emailSender.SendConfirmationLinkAsync(user, user.Email!, confirmationLink);
+
+        _logger.LogInformation("Verification email resent to {Email}", request.Email);
+
+        return Ok(new { message = "Ak účet existuje a nie je overený, overovací e-mail bol odoslaný." });
+    }
+
     [Authorize]
     [HttpGet("2fa/setup")]
     [ProducesResponseType(StatusCodes.Status200OK)]

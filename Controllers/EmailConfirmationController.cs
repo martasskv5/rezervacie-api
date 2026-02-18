@@ -1,8 +1,6 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.WebUtilities;
 using Rezervacie.Api.Models;
-using System.Text;
 
 namespace Rezervacie.Api.Controllers;
 
@@ -40,12 +38,10 @@ public class EmailConfirmationController : ControllerBase
             return NotFound("Používateľ nebol najdený.");
         }
 
-        // Decode the code (it comes URL encoded from the email link)
-        var decodedCode = Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(code));
-        
         _logger.LogInformation("Attempting to confirm email for user {UserId}", userId);
         
-        var result = await _userManager.ConfirmEmailAsync(user, decodedCode);
+        // Use the code directly - ASP.NET automatically URL decodes query parameters
+        var result = await _userManager.ConfirmEmailAsync(user, code);
         
         if (result.Succeeded)
         {
