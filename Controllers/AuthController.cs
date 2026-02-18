@@ -1,0 +1,446 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
+using Rezervacie.Api.Models;
+using Rezervacie.Api.Models.DTOs;
+using Rezervacie.Api.Services;
+using System.Drawing.Imaging;
+using System.Security.Claims;
+using System.IdentityModel.Tokens.Jwt;
+using Microsoft.IdentityModel.Tokens;
+
+namespace Rezervacie.Api.Controllers;
+
+[Route("[controller]")]
+[ApiController]
+public class AuthController : ControllerBase
+{
+    private readonly UserManager<ApplicationUser> _userManager;
+    private readonly ILogger<AuthController> _logger;
+    private readonly IConfiguration _configuration;
+    private readonly TwoFactorAuthenticationService _twoFactorAuthService;
+    private readonly ITokenService _tokenService;
+
+    public AuthController(
+        UserManager<ApplicationUser> userManager,
+        ILogger<AuthController> logger,
+        IConfiguration configuration,
+        TwoFactorAuthenticationService twoFactorAuthService,
+        ITokenService tokenService)
+    {
+        _userManager = userManager;
+        _logger = logger;
+        _configuration = configuration;
+        _twoFactorAuthService = twoFactorAuthService;
+        _tokenService = tokenService;
+    }
+
+    [HttpPost("register")]
+    public async Task<IActionResult> Register([FromBody] RegisterRequest request)
+    {
+        if (!ModelState.IsValid)
+        {
+            return BadRequest(ModelState);
+        }
+
+        var existingUser = await _userManager.FindByEmailAsync(request.Email);
+        if (existingUser != null)
+        {
+            return BadRequest(new { message = "Používateľ s týmto e-mailom už existuje." });
+        }
+
+        var user = new ApplicationUser
+        {
+            UserName = request.Email,
+            Email = request.Email,
+            Name = request.Name,
+            EmailConfirmed = false
+        };
+
+        var result = await _userManager.CreateAsync(user, request.Password);
+
+        if (!result.Succeeded)
+        {
+            var errors = result.Errors.Select(e => e.Description).ToList();
+            return BadRequest(new { message = "Registrácia zlyhala.", errors });
+        }
+
+        _logger.LogInformation("User {Email} registered successfully with name {Name}", request.Email, request.Name);
+
+        // Send confirmation email
+        var code = await _userManager.GenerateEmailConfirmationTokenAsync(user);
+        var baseUrl = _configuration["Email:BaseUrl"] ?? $"{Request.Scheme}://{Request.Host}";
+
+        // Create confirmation link
+        var confirmationLink = $"{baseUrl}/api/EmailConfirmation/confirm?userId={Uri.EscapeDataString(user.Id)}&code={Uri.EscapeDataString(code)}";
+
+        // Send email via the IEmailSender service
+        var emailSender = HttpContext.RequestServices.GetRequiredService<IEmailSender<ApplicationUser>>();
+        await emailSender.SendConfirmationLinkAsync(user, user.Email, confirmationLink);
+
+        return Ok(new
+        {
+            message = "Registrácia úspešná. Skontrolujte svoj e-mail pre potvrdenie účtu.",
+            userId = user.Id,
+            email = user.Email,
+            name = user.Name
+        });
+    }
+
+    [HttpPost("login")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<ActionResult> Login([FromBody] LoginRequest request)
+    {
+        _logger.LogInformation("Login attempt for email: {Email}, has 2FA code: {Has2FACode}", 
+            request.Email, !string.IsNullOrEmpty(request.TwoFactorCode));
+
+        if (string.IsNullOrEmpty(request.Email) || string.IsNullOrEmpty(request.Password))
+        {
+            _logger.LogWarning("Login attempt with missing email or password");
+            return BadRequest(new { message = "Email and password are required" });
+        }
+
+        // Find user by email
+        var user = await _userManager.FindByEmailAsync(request.Email);
+        if (user == null)
+        {
+            _logger.LogWarning("Login attempt for non-existent user: {Email}", request.Email);
+            return Unauthorized(new { message = "Invalid email or password" });
+        }
+
+        _logger.LogInformation("Found user {UserId}: EmailConfirmed={EmailConfirmed}, TwoFactorEnabled={TwoFactorEnabled}, Has2FASecret={HasSecret}",
+            user.Id, user.EmailConfirmed, user.TwoFactorEnabled, !string.IsNullOrEmpty(user.TwoFactorSecretKey));
+
+        // Check if email is confirmed
+        if (!user.EmailConfirmed)
+        {
+            _logger.LogWarning("Login attempt with unconfirmed email for user: {Email}", request.Email);
+            return Unauthorized(new { message = "Email not confirmed. Please check your email for the confirmation link." });
+        }
+
+        // Validate password
+        if (!await _userManager.CheckPasswordAsync(user, request.Password))
+        {
+            _logger.LogWarning("Invalid password attempt for user: {Email}", request.Email);
+            return Unauthorized(new { message = "Invalid email or password" });
+        }
+
+        _logger.LogInformation("Password validated for user: {Email}", request.Email);
+
+        // Check if user has 2FA enabled
+        if (user.TwoFactorEnabled)
+        {
+            _logger.LogInformation("User {Email} has 2FA enabled", request.Email);
+            
+            // 2FA is enabled, check if code was provided
+            if (string.IsNullOrEmpty(request.TwoFactorCode))
+            {
+                _logger.LogInformation("User {Email} provided no 2FA code, requesting it", request.Email);
+                // No code provided, return 401 to prompt for code
+                return Unauthorized(new 
+                { 
+                    message = "Two-factor code required",
+                    requiresTwoFactor = true,
+                    email = user.Email
+                });
+            }
+
+            // Validate the 2FA code
+            if (user.TwoFactorSecretKey == null)
+            {
+                _logger.LogError("User {UserId} ({Email}) has 2FA enabled but no secret key stored", user.Id, user.Email);
+                return BadRequest(new { message = "2FA configuration error. Please contact support." });
+            }
+
+            _logger.LogInformation("Validating 2FA code for user {Email}. Code length: {CodeLength}", 
+                request.Email, request.TwoFactorCode?.Length);
+
+            // Validate TOTP code
+            var isValid = _twoFactorAuthService.ValidateOtpCode(user.TwoFactorSecretKey, request.TwoFactorCode);
+            _logger.LogInformation("2FA code validation result for {Email}: {Valid}", request.Email, isValid);
+            
+            if (!isValid)
+            {
+                _logger.LogWarning("Invalid 2FA code provided by user: {Email}", request.Email);
+                return Unauthorized(new { message = "Invalid two-factor code" });
+            }
+        }
+
+        // Create JWT token
+        var claims = new List<Claim>
+        {
+            new Claim(ClaimTypes.NameIdentifier, user.Id),
+            new Claim(ClaimTypes.Email, user.Email!),
+            new Claim(ClaimTypes.Name, user.Name),
+            new Claim("TwoFactorEnabled", user.TwoFactorEnabled.ToString())
+        };
+
+        _logger.LogInformation("Creating JWT token for user {UserId} ({Email}) with claims: NameIdentifier={NameIdentifier}", 
+            user.Id, user.Email, user.Id);
+
+        try
+        {
+            var accessToken = _tokenService.GenerateAccessToken(claims);
+            var refreshToken = _tokenService.GenerateRefreshToken();
+            
+            _logger.LogInformation("JWT token generated successfully for user {Email}. Token length: {TokenLength}", 
+                user.Email, accessToken?.Length ?? 0);
+
+            // Store refresh token in database
+            await _userManager.SetAuthenticationTokenAsync(
+                user, 
+                "ReservacieAPI", 
+                "RefreshToken", 
+                refreshToken);
+
+            _logger.LogInformation("Refresh token stored for user {Email}", user.Email);
+
+            var response = new
+            {
+                message = "Login successful",
+                accessToken,
+                refreshToken,
+                email = user.Email,
+                name = user.Name,
+                twoFactorEnabled = user.TwoFactorEnabled,
+                expiresIn = 15 * 60 // 15 minutes in seconds
+            };
+
+            _logger.LogInformation("Login successful for user {Email}", user.Email);
+            return Ok(response);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error generating JWT token for user {Email}", user.Email);
+            return BadRequest(new { message = "Error during login. Please try again.", error = ex.Message });
+        }
+    }
+
+    [HttpPost("refresh")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<ActionResult> RefreshToken([FromBody] RefreshTokenRequest request)
+    {
+        _logger.LogInformation("Refresh token request from user");
+
+        if (string.IsNullOrEmpty(request.RefreshToken))
+        {
+            _logger.LogWarning("Refresh token request with empty refresh token");
+            return BadRequest(new { message = "Refresh token is required" });
+        }
+
+        try
+        {
+            // Get principal from expired access token
+            var principal = _tokenService.GetPrincipalFromExpiredToken(request.AccessToken);
+            var userId = principal.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+
+            if (string.IsNullOrEmpty(userId))
+            {
+                _logger.LogWarning("Could not extract user ID from token");
+                return Unauthorized(new { message = "Invalid token" });
+            }
+
+            var user = await _userManager.FindByIdAsync(userId);
+            if (user == null)
+            {
+                _logger.LogWarning("User {UserId} not found for refresh token request", userId);
+                return Unauthorized(new { message = "User not found" });
+            }
+
+            // Verify the refresh token matches what's stored
+            var storedRefreshToken = await _userManager.GetAuthenticationTokenAsync(
+                user, 
+                "ReservacieAPI", 
+                "RefreshToken");
+
+            if (storedRefreshToken != request.RefreshToken)
+            {
+                _logger.LogWarning("Invalid refresh token for user {UserId}", userId);
+                return Unauthorized(new { message = "Invalid refresh token" });
+            }
+
+            // Generate new access token
+            var claims = new List<Claim>
+            {
+                new Claim(ClaimTypes.NameIdentifier, user.Id),
+                new Claim(ClaimTypes.Email, user.Email!),
+                new Claim(ClaimTypes.Name, user.Name),
+                new Claim("TwoFactorEnabled", user.TwoFactorEnabled.ToString())
+            };
+
+            var newAccessToken = _tokenService.GenerateAccessToken(claims);
+            var newRefreshToken = _tokenService.GenerateRefreshToken();
+
+            // Update refresh token
+            await _userManager.SetAuthenticationTokenAsync(
+                user,
+                "ReservacieAPI",
+                "RefreshToken",
+                newRefreshToken);
+
+            _logger.LogInformation("Refresh token refreshed for user {Email}", user.Email);
+
+            return Ok(new
+            {
+                message = "Token refreshed successfully",
+                accessToken = newAccessToken,
+                refreshToken = newRefreshToken,
+                expiresIn = 15 * 60 // 15 minutes in seconds
+            });
+        }
+        catch (SecurityTokenException ex)
+        {
+            _logger.LogError(ex, "Invalid token in refresh request");
+            return Unauthorized(new { message = "Invalid token. Please login again." });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error refreshing token");
+            return BadRequest(new { message = "Error refreshing token. Please try again." });
+        }
+    }
+
+    [Authorize]
+    [HttpGet("2fa/setup")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<ActionResult<OtpSetupResponse>> Setup()
+    {
+        // Get the currently authenticated user
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var user = await _userManager.FindByIdAsync(userId);
+        
+        if (user == null)
+        {
+            return Unauthorized(new { message = "User not found" });
+        }
+
+        // Generate a new secret key
+        var secretKey = _twoFactorAuthService.GenerateSecretKey();
+
+        // Generate QR code URI and image
+        var qrCodeUri = _twoFactorAuthService.GenerateQrCodeUri(secretKey, user.Email!);
+        var qrCodeImage = _twoFactorAuthService.GenerateQrCodeImage(qrCodeUri);
+
+        // Convert QR code image to Base64
+        using (var ms = new MemoryStream())
+        {
+            qrCodeImage.Save(ms, ImageFormat.Png);
+            var qrCodeBase64 = Convert.ToBase64String(ms.ToArray());
+
+            // Return the setup details to the client (temporary, not yet saved)
+            return Ok(new OtpSetupResponse
+            {
+                SecretKey = secretKey,
+                QrCodeUri = qrCodeUri,
+                QrCodeBase64 = qrCodeBase64,
+                Message = "Scan the QR code with your authenticator app, then verify with the 6-digit code"
+            });
+        }
+    }
+
+    [Authorize]
+    [HttpPost("2fa/validate")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<ActionResult> ValidateOtp([FromBody] OtpValidationRequest request)
+    {
+        // Get the currently authenticated user
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var user = await _userManager.FindByIdAsync(userId);
+        
+        if (user == null)
+        {
+            return Unauthorized(new { message = "User not found" });
+        }
+
+        // Validate the provided OTP code against the secret key the user provided
+        var isValid = _twoFactorAuthService.ValidateOtpCode(request.SecretKey, request.Code);
+        
+        if (!isValid)
+        {
+            return BadRequest(new { message = "Invalid verification code. Please try again." });
+        }
+
+        // Save the secret key to the user account
+        user.TwoFactorSecretKey = request.SecretKey;
+        user.TwoFactorEnabled = true;
+        
+        var result = await _userManager.UpdateAsync(user);
+        
+        if (!result.Succeeded)
+        {
+            _logger.LogError("Failed to enable 2FA for user {UserId}", user.Id);
+            return BadRequest(new { message = "Failed to enable 2FA. Please try again." });
+        }
+
+        _logger.LogInformation("2FA enabled for user {UserId}", user.Id);
+
+        return Ok(new { 
+            message = "Two-factor authentication enabled successfully!",
+            twoFactorEnabled = true
+        });
+    }
+
+    [Authorize]
+    [HttpPost("2fa/disable")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<ActionResult> DisableTwoFactor()
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var user = await _userManager.FindByIdAsync(userId);
+        
+        if (user == null)
+        {
+            return Unauthorized(new { message = "User not found" });
+        }
+
+        // Disable 2FA
+        user.TwoFactorEnabled = false;
+        user.TwoFactorSecretKey = null;
+        
+        var result = await _userManager.UpdateAsync(user);
+        
+        if (!result.Succeeded)
+        {
+            return BadRequest(new { message = "Failed to disable 2FA" });
+        }
+
+        _logger.LogInformation("2FA disabled for user {UserId}", user.Id);
+
+        return Ok(new { 
+            message = "Two-factor authentication disabled",
+            twoFactorEnabled = false
+        });
+    }
+
+    [Authorize]
+    [HttpGet("2fa/status")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<ActionResult> GetTwoFactorStatus()
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var user = await _userManager.FindByIdAsync(userId);
+        
+        if (user == null)
+        {
+            return Unauthorized(new { message = "User not found" });
+        }
+
+        return Ok(new 
+        { 
+            twoFactorEnabled = user.TwoFactorEnabled,
+            requiresSetup = !user.TwoFactorEnabled,
+            message = user.TwoFactorEnabled 
+                ? "Two-factor authentication is enabled" 
+                : "Two-factor authentication not yet set up"
+        });
+    }
+}
