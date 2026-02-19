@@ -131,12 +131,8 @@ if (!string.IsNullOrEmpty(pathBase))
 // Configure the HTTP request pipeline.
 // if (app.Environment.IsDevelopment())
 // {
-    app.MapOpenApi();
     app.UseSwagger();
-    app.UseSwaggerUI(c =>
-    {
-        c.SwaggerEndpoint("/swagger/v1/swagger.json", "Rezervacie API v1");
-    });
+    app.UseSwaggerUI();
 // }
 
 app.UseHttpsRedirection();
