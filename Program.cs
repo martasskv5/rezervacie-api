@@ -118,6 +118,13 @@ builder.Services.AddSwaggerGen(option =>
 
 var app = builder.Build();
 
+// Set the base path for the app when behind a reverse proxy
+var pathBase = app.Configuration["PATH_BASE"];
+if (!string.IsNullOrEmpty(pathBase))
+{
+    app.UsePathBase(pathBase);
+}
+
 // Map Identity API endpoints (login, refresh, etc.) - COMMENTED OUT: using custom AuthController endpoints instead
 // app.MapIdentityApi<ApplicationUser>();
 
@@ -126,7 +133,10 @@ var app = builder.Build();
 // {
     app.MapOpenApi();
     app.UseSwagger();
-    app.UseSwaggerUI();
+    app.UseSwaggerUI(c =>
+    {
+        c.SwaggerEndpoint("/swagger/v1/swagger.json", "Rezervacie API v1");
+    });
 // }
 
 app.UseHttpsRedirection();
