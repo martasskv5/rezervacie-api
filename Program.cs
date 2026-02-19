@@ -98,6 +98,17 @@ builder.Services.AddSwaggerGen(option =>
         Version = "v1"
     });
 
+    // Configure servers for pathBase if it exists
+    var pathBase = Environment.GetEnvironmentVariable("PATH_BASE") ?? builder.Configuration["PATH_BASE"];
+    if (!string.IsNullOrEmpty(pathBase))
+    {
+        option.AddServer(new OpenApiServer
+        {
+            Url = pathBase,
+            Description = "API proxy path"
+        });
+    }
+
     option.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
     {
         In = ParameterLocation.Header,
