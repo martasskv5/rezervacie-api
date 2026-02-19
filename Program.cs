@@ -90,7 +90,6 @@ builder.Services.AddScoped<ITokenService, TokenService>();
 
 builder.Services.AddControllers();
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
-builder.Services.AddOpenApi();
 builder.Services.AddSwaggerGen(option =>
 {
     option.SwaggerDoc("v1", new Microsoft.OpenApi.OpenApiInfo
@@ -119,7 +118,7 @@ builder.Services.AddSwaggerGen(option =>
 var app = builder.Build();
 
 // Set the base path for the app when behind a reverse proxy
-var pathBase = app.Configuration["PATH_BASE"];
+var pathBase = Environment.GetEnvironmentVariable("PATH_BASE") ?? app.Configuration["PATH_BASE"];
 if (!string.IsNullOrEmpty(pathBase))
 {
     app.UsePathBase(pathBase);
