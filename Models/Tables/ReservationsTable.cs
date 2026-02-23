@@ -4,8 +4,8 @@ namespace Rezervacie.Api.Models.Tables;
 
 public class Reservations
 {
-    public string Id { get; set; }
-    public string PropertyId { get; set; }
+    public Guid Id { get; set; }
+    public Guid PropertyId { get; set; }
     public string GuestName { get; set; }
     public string GuestEmail { get; set; }
     public DateTime CheckIn { get; set; }
