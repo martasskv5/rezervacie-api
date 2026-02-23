@@ -16,7 +16,6 @@ namespace Rezervacie.Api.Data
 
         public DbSet<Reservations> Reservations { get; set; }
         public DbSet<Amenities> Amenities { get; set; }
-        public DbSet<PropertyAmenities> PropertyAmenities { get; set; }
         public DbSet<AvailabilityOverrides> AvailabilityOverrides { get; set; }
         public DbSet<Reviews> Reviews { get; set; }
         public DbSet<Properties> Properties { get; set; }
