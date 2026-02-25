@@ -20,15 +20,16 @@ public class DataController : ControllerBase
         _logger = logger;
     }
 
-    // [HttpGet("amenities")]
-    // public IActionResult GetAmenities()
-    // {
-    //     var amenities = _context.Amenities.ToList();
-    //     return Ok(amenities);
-    // }
+    Guid? Slug2Id(string slug)
+    {
+        var property = _context.Properties.FirstOrDefault(p => p.Slug == slug);
+        return property?.Id;
+    }
 
     [HttpGet("{slug}/properties")]
-    public IActionResult GetProperties(string slug)
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetProperties))]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<GetProperties> GetProperties(string slug)
     {
         if (string.IsNullOrEmpty(slug))
         {
@@ -38,6 +39,26 @@ public class DataController : ControllerBase
         var properties = _context.Properties.ToList();
         
         properties = [.. properties.Where(p => p.Slug == slug)];
-        return Ok(properties);
+        return Ok(properties[0]);
+    }
+
+    [HttpGet("{slug}/amenities")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(IEnumerable<GetAmenities>))]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<IEnumerable<GetAmenities>> GetAmenities(string slug)
+    {
+        if (string.IsNullOrEmpty(slug))
+        {
+            return BadRequest("Slug parameter is required.");
+        }
+
+        Guid? propertyId = Slug2Id(slug);
+        if (propertyId == null)
+        {
+            return NotFound("Property with the given slug not found.");
+        }
+        
+        var amenities = _context.Amenities.Where(a => a.PropertyId == propertyId).ToList();
+        return Ok(amenities);
     }
 }
