@@ -4,7 +4,7 @@ namespace Rezervacie.Api.Models.Tables;
 
 public class Properties
 {
-    public string Id { get; set; }
+    public Guid Id { get; set; }
     public string OwnerId { get; set; }
     public string Title { get; set; }
     public string Description { get; set; }
