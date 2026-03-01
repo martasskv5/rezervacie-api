@@ -5,8 +5,10 @@ using Microsoft.AspNetCore.Mvc;
 using Rezervacie.Api.Models;
 using Rezervacie.Api.Constants;
 using Rezervacie.Api.Models.DTOs;
+using Rezervacie.Api.Models.DTOs.Setup;
 using Rezervacie.Api.Data;
-using Rezervacie.Api.Models.Tables;
+using PropertyTable = Rezervacie.Api.Models.Tables.Properties;
+using AmenitiesTable = Rezervacie.Api.Models.Tables.Amenities;
 
 namespace Rezervacie.Api.Controllers;
 
@@ -68,10 +70,10 @@ public class DataController : ControllerBase
     // Client Setup
     [Authorize]
     [HttpPost("setup")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(PropertySetupResponse))]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public ActionResult PostSetup(Setup data)
+    public ActionResult<PropertySetupResponse> PostSetup(Properties data)
     {
         // Validate the incoming data
         if (string.IsNullOrEmpty(data.Title) || string.IsNullOrEmpty(data.Description) || data.PricePerNight <= 0 ||
@@ -99,7 +101,7 @@ public class DataController : ControllerBase
             }
 
             // Create a new property based on the incoming data
-            var property = new Properties
+            var property = new PropertyTable
             {
                 Id = Guid.NewGuid(),
                 OwnerId = ownerGuid,
@@ -115,9 +117,58 @@ public class DataController : ControllerBase
             };
             _context.Properties.Add(property);
             _context.SaveChanges();
-            return Ok();
+            return Ok(new PropertySetupResponse(property.Id));
         }
         return Unauthorized("User ID claim is missing.");
     }
 
+
+    [Authorize]
+    [HttpPost("setup/amenities")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public ActionResult PostAmenities(Amenities data)
+    {
+        // Validate the incoming data
+        if (string.IsNullOrEmpty(data.Name) || string.IsNullOrEmpty(data.IconSlug) || string.IsNullOrEmpty(data.IconPack))
+        {
+            return BadRequest("All fields are required.");
+        }
+
+        // Check if the property exists
+        var property = _context.Properties.FirstOrDefault(p => p.Id == Guid.Parse(data.PropertyId));
+        if (property == null)
+        {
+            return BadRequest("Property with the given ID does not exist.");
+        }
+
+        // Get the owner id from the authenticated user
+        var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (Guid.TryParse(ownerId, out var ownerGuid)) {
+
+            // Check if the authenticated user is the owner of the property
+            if (property.OwnerId != ownerGuid)
+            {
+                return Unauthorized("You are not authorized to add amenities to this property.");
+            }
+
+            // Get the property ID from user id
+            var propertyId = property.Id;
+
+            // Create a new amenity based on the incoming data
+            var amenity = new AmenitiesTable
+            {
+                Id = Guid.NewGuid(),
+                PropertyId = propertyId,
+                Name = data.Name,
+                IconSlug = data.IconSlug,
+                IconPack = data.IconPack
+            };
+            _context.Amenities.Add(amenity);
+            _context.SaveChanges();
+            return Ok();
+        }
+        return Unauthorized("User ID claim is missing.");
+    }
 }
