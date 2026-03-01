@@ -66,24 +66,38 @@ public class DataController : ControllerBase
     }
 
     // Client Setup
-    [Authorize(Roles = Roles.User)]
+    [Authorize]
     [HttpPost("setup")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public ActionResult<Setup> PostSetup(Setup data)
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public ActionResult PostSetup(Setup data)
     {
         // Validate the incoming data
-        if (string.IsNullOrEmpty(data.Title) || string.IsNullOrEmpty(data.Description) || string.IsNullOrEmpty(data.PricePerNight) ||
-            string.IsNullOrEmpty(data.MaxGuests) || string.IsNullOrEmpty(data.City) ||
-            string.IsNullOrEmpty(data.Address) || string.IsNullOrEmpty(data.Latitude) ||
-            string.IsNullOrEmpty(data.Longitude) || string.IsNullOrEmpty(data.Slug))
+        if (string.IsNullOrEmpty(data.Title) || string.IsNullOrEmpty(data.Description) || data.PricePerNight <= 0 ||
+            data.MaxGuests <= 0 || string.IsNullOrEmpty(data.City) ||
+            string.IsNullOrEmpty(data.Address) || data.Latitude == 0 ||
+            data.Longitude == 0 || string.IsNullOrEmpty(data.Slug))
         {
             return BadRequest("All fields are required.");
+        }
+
+        // Check if the slug is unique
+        if (_context.Properties.Any(p => p.Slug == data.Slug))
+        {
+            return BadRequest("Slug must be unique. A property with this slug already exists.");
         }
 
         // Get the owner id from the authenticated user
         var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (Guid.TryParse(ownerId, out var ownerGuid)) {
+
+            // Check if the user already has a property
+            if (_context.Properties.Any(p => p.OwnerId == ownerGuid))
+            {
+                return BadRequest("User already has a property. Only one property per user is allowed.");
+            }
+
             // Create a new property based on the incoming data
             var property = new Properties
             {
@@ -91,20 +105,19 @@ public class DataController : ControllerBase
                 OwnerId = ownerGuid,
                 Title = data.Title,
                 Description = data.Description,
-                PricePerNight = decimal.TryParse(data.PricePerNight, out var price) ? price : 0,
-                MaxGuests = int.TryParse(data.MaxGuests, out var maxGuests) ? maxGuests : 0,
+                PricePerNight = data.PricePerNight,
+                MaxGuests = data.MaxGuests,
                 City = data.City,
                 Address = data.Address,
-                Latitude = double.TryParse(data.Latitude, out var latitude) ? latitude : 0,
-                Longitude = double.TryParse(data.Longitude, out var longitude) ? longitude : 0,
+                Latitude = data.Latitude,
+                Longitude = data.Longitude,
                 Slug = data.Slug,
             };
             _context.Properties.Add(property);
             _context.SaveChanges();
-            return Ok(property);
+            return Ok();
         }
-        return BadRequest("User ID claim is missing.");
-
+        return Unauthorized("User ID claim is missing.");
     }
 
 }
