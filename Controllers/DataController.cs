@@ -1,9 +1,12 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Rezervacie.Api.Models;
+using Rezervacie.Api.Constants;
 using Rezervacie.Api.Models.DTOs;
 using Rezervacie.Api.Data;
+using Rezervacie.Api.Models.Tables;
 
 namespace Rezervacie.Api.Controllers;
 
@@ -37,7 +40,7 @@ public class DataController : ControllerBase
         }
 
         var properties = _context.Properties.ToList();
-        
+
         properties = [.. properties.Where(p => p.Slug == slug)];
         return Ok(properties[0]);
     }
@@ -57,8 +60,51 @@ public class DataController : ControllerBase
         {
             return NotFound("Property with the given slug not found.");
         }
-        
+
         var amenities = _context.Amenities.Where(a => a.PropertyId == propertyId).ToList();
         return Ok(amenities);
     }
+
+    // Client Setup
+    [Authorize(Roles = Roles.User)]
+    [HttpPost("setup")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public ActionResult<Setup> PostSetup(Setup data)
+    {
+        // Validate the incoming data
+        if (string.IsNullOrEmpty(data.Title) || string.IsNullOrEmpty(data.Description) || string.IsNullOrEmpty(data.PricePerNight) ||
+            string.IsNullOrEmpty(data.MaxGuests) || string.IsNullOrEmpty(data.City) ||
+            string.IsNullOrEmpty(data.Address) || string.IsNullOrEmpty(data.Latitude) ||
+            string.IsNullOrEmpty(data.Longitude) || string.IsNullOrEmpty(data.Slug))
+        {
+            return BadRequest("All fields are required.");
+        }
+
+        // Get the owner id from the authenticated user
+        var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (Guid.TryParse(ownerId, out var ownerGuid)) {
+            // Create a new property based on the incoming data
+            var property = new Properties
+            {
+                Id = Guid.NewGuid(),
+                OwnerId = ownerGuid,
+                Title = data.Title,
+                Description = data.Description,
+                PricePerNight = decimal.TryParse(data.PricePerNight, out var price) ? price : 0,
+                MaxGuests = int.TryParse(data.MaxGuests, out var maxGuests) ? maxGuests : 0,
+                City = data.City,
+                Address = data.Address,
+                Latitude = double.TryParse(data.Latitude, out var latitude) ? latitude : 0,
+                Longitude = double.TryParse(data.Longitude, out var longitude) ? longitude : 0,
+                Slug = data.Slug,
+            };
+            _context.Properties.Add(property);
+            _context.SaveChanges();
+            return Ok(property);
+        }
+        return BadRequest("User ID claim is missing.");
+
+    }
+
 }
