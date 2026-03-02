@@ -7,8 +7,8 @@ using Rezervacie.Api.Constants;
 using Rezervacie.Api.Models.DTOs;
 using Rezervacie.Api.Models.DTOs.Setup;
 using Rezervacie.Api.Data;
-using PropertyTable = Rezervacie.Api.Models.Tables.Properties;
-using AmenitiesTable = Rezervacie.Api.Models.Tables.Amenities;
+using Get = Rezervacie.Api.Models.DTOs.Get;
+using Tables = Rezervacie.Api.Models.Tables;
 
 namespace Rezervacie.Api.Controllers;
 
@@ -32,9 +32,9 @@ public class DataController : ControllerBase
     }
 
     [HttpGet("{slug}/properties")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetProperties))]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(Get.Properties))]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<GetProperties> GetProperties(string slug)
+    public ActionResult<Get.Properties> GetProperties(string slug)
     {
         if (string.IsNullOrEmpty(slug))
         {
@@ -44,13 +44,18 @@ public class DataController : ControllerBase
         var properties = _context.Properties.ToList();
 
         properties = [.. properties.Where(p => p.Slug == slug)];
+
+        if (properties.Count == 0)
+        {
+            return NotFound("Property with the given slug not found.");
+        }
         return Ok(properties[0]);
     }
 
     [HttpGet("{slug}/amenities")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(IEnumerable<GetAmenities>))]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(IEnumerable<Get.Amenities>))]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<IEnumerable<GetAmenities>> GetAmenities(string slug)
+    public ActionResult<IEnumerable<Get.Amenities>> GetAmenities(string slug)
     {
         if (string.IsNullOrEmpty(slug))
         {
@@ -67,13 +72,37 @@ public class DataController : ControllerBase
         return Ok(amenities);
     }
 
+    [HttpGet("{slug}/images")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(IEnumerable<Get.PropertyImages>))]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<IEnumerable<Get.PropertyImages>> GetImages(string slug)
+    {
+        if (string.IsNullOrEmpty(slug))
+        {
+            return BadRequest("Slug parameter is required.");
+        }
+
+        Guid? propertyId = Slug2Id(slug);
+        if (propertyId == null)
+        {
+            return NotFound("Property with the given slug not found.");
+        }
+        Console.WriteLine($"Fetching images for property ID: {propertyId}");
+
+        // For demonstration purposes, we return a static list of image URLs.
+        // In a real application, you would retrieve these from your database or storage service.
+        var images = _context.PropertyImages; //.Where(i => i.PropertyId == propertyId).ToList();
+
+        return Ok(images);
+    }
+
     // Client Setup
     [Authorize]
     [HttpPost("setup")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(PropertySetupResponse))]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public ActionResult<PropertySetupResponse> PostSetup(Properties data)
+    public ActionResult<PropertySetupResponse> PostSetup(Get.Properties data)
     {
         // Validate the incoming data
         if (string.IsNullOrEmpty(data.Title) || string.IsNullOrEmpty(data.Description) || data.PricePerNight <= 0 ||
@@ -92,19 +121,25 @@ public class DataController : ControllerBase
 
         // Get the owner id from the authenticated user
         var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (Guid.TryParse(ownerId, out var ownerGuid)) {
+        if (string.IsNullOrEmpty(ownerId))
+        {
+            return Unauthorized("User ID claim is missing.");
+        }
 
-            // Check if the user already has a property
-            if (_context.Properties.Any(p => p.OwnerId == ownerGuid))
-            {
-                return BadRequest("User already has a property. Only one property per user is allowed.");
-            }
+        // Check if the user already has a property
+        if (_context.Properties.Any(p => p.OwnerId == ownerId))
+        {
+            return BadRequest("User already has a property. Only one property per user is allowed.");
+        }
+
+        if (Guid.TryParse(ownerId, out var ownerGuid))
+        {
 
             // Create a new property based on the incoming data
-            var property = new PropertyTable
+            var property = new Tables.Properties
             {
                 Id = Guid.NewGuid(),
-                OwnerId = ownerGuid,
+                OwnerId = ownerId,
                 Title = data.Title,
                 Description = data.Description,
                 PricePerNight = data.PricePerNight,
@@ -128,7 +163,7 @@ public class DataController : ControllerBase
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public ActionResult PostAmenities(Amenities data)
+    public ActionResult PostAmenities(Get.Amenities data)
     {
         // Validate the incoming data
         if (string.IsNullOrEmpty(data.Name) || string.IsNullOrEmpty(data.IconSlug) || string.IsNullOrEmpty(data.IconPack))
@@ -145,30 +180,31 @@ public class DataController : ControllerBase
 
         // Get the owner id from the authenticated user
         var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (Guid.TryParse(ownerId, out var ownerGuid)) {
-
-            // Check if the authenticated user is the owner of the property
-            if (property.OwnerId != ownerGuid)
-            {
-                return Unauthorized("You are not authorized to add amenities to this property.");
-            }
-
-            // Get the property ID from user id
-            var propertyId = property.Id;
-
-            // Create a new amenity based on the incoming data
-            var amenity = new AmenitiesTable
-            {
-                Id = Guid.NewGuid(),
-                PropertyId = propertyId,
-                Name = data.Name,
-                IconSlug = data.IconSlug,
-                IconPack = data.IconPack
-            };
-            _context.Amenities.Add(amenity);
-            _context.SaveChanges();
-            return Ok();
+        if (string.IsNullOrEmpty(ownerId))
+        {
+            return Unauthorized("User ID claim is missing.");
         }
-        return Unauthorized("User ID claim is missing.");
+
+        // Check if the authenticated user is the owner of the property
+        if (property.OwnerId != ownerId)
+        {
+            return Unauthorized("You are not authorized to add amenities to this property.");
+        }
+
+        // Get the property ID from user id
+        var propertyId = property.Id;
+
+        // Create a new amenity based on the incoming data
+        var amenity = new Tables.Amenities
+        {
+            Id = Guid.NewGuid(),
+            PropertyId = propertyId,
+            Name = data.Name,
+            IconSlug = data.IconSlug,
+            IconPack = data.IconPack
+        };
+        _context.Amenities.Add(amenity);
+        _context.SaveChanges();
+        return Ok();
     }
 }
