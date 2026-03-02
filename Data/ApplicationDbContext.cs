@@ -19,5 +19,6 @@ namespace Rezervacie.Api.Data
         public DbSet<AvailabilityOverrides> AvailabilityOverrides { get; set; }
         public DbSet<Reviews> Reviews { get; set; }
         public DbSet<Properties> Properties { get; set; }
+        public DbSet<PropertyImages> PropertyImages { get; set; }
     }
 }

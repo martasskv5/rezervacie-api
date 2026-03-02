@@ -98,6 +98,12 @@ builder.Services.AddSwaggerGen(option =>
         Version = "v1"
     });
 
+    option.AddServer(new OpenApiServer
+    {
+        Url = "/",
+        Description = "DEV path"
+    });
+
     // Configure servers for pathBase if it exists
     var pathBase = Environment.GetEnvironmentVariable("PATH_BASE") ?? builder.Configuration["PATH_BASE"];
     if (!string.IsNullOrEmpty(pathBase))
