@@ -1,6 +1,6 @@
 namespace Rezervacie.Api.Models.DTOs.Setup
 {
-    public record Properties(
+    public record PropertySetupRequest(
         string Title,
         string Description,
         decimal PricePerNight,
@@ -16,7 +16,7 @@ namespace Rezervacie.Api.Models.DTOs.Setup
         Guid Id
     );
 
-    public record Amenities(
+    public record AmenitySetupRequest(
         string PropertyId,
         string Name,
         string IconSlug,

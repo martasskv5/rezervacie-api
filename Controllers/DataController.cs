@@ -102,7 +102,7 @@ public class DataController : ControllerBase
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(Setup.PropertySetupResponse))]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public ActionResult<Setup.PropertySetupResponse> PostSetup(Setup.Properties data)
+    public ActionResult<Setup.PropertySetupResponse> PostSetup(Setup.PropertySetupRequest data)
     {
         // Validate the incoming data
         if (string.IsNullOrEmpty(data.Title) || string.IsNullOrEmpty(data.Description) || data.PricePerNight <= 0 ||
