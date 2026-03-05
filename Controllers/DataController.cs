@@ -5,10 +5,10 @@ using Microsoft.AspNetCore.Mvc;
 using Rezervacie.Api.Models;
 using Rezervacie.Api.Constants;
 using Rezervacie.Api.Models.DTOs;
-using Rezervacie.Api.Models.DTOs.Setup;
 using Rezervacie.Api.Data;
 using Get = Rezervacie.Api.Models.DTOs.Get;
 using Tables = Rezervacie.Api.Models.Tables;
+using Setup = Rezervacie.Api.Models.DTOs.Setup;
 
 namespace Rezervacie.Api.Controllers;
 
@@ -99,10 +99,10 @@ public class DataController : ControllerBase
     // Client Setup
     [Authorize]
     [HttpPost("setup")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(PropertySetupResponse))]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(Setup.PropertySetupResponse))]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public ActionResult<PropertySetupResponse> PostSetup(Get.Properties data)
+    public ActionResult<Setup.PropertySetupResponse> PostSetup(Setup.Properties data)
     {
         // Validate the incoming data
         if (string.IsNullOrEmpty(data.Title) || string.IsNullOrEmpty(data.Description) || data.PricePerNight <= 0 ||
@@ -152,7 +152,7 @@ public class DataController : ControllerBase
             };
             _context.Properties.Add(property);
             _context.SaveChanges();
-            return Ok(new PropertySetupResponse(property.Id));
+            return Ok(new Setup.PropertySetupResponse(property.Id));
         }
         return Unauthorized("User ID claim is missing.");
     }

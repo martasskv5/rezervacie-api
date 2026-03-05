@@ -1,6 +1,5 @@
 namespace Rezervacie.Api.Models.DTOs.Setup
 {
-
     public record Properties(
         string Title,
         string Description,
