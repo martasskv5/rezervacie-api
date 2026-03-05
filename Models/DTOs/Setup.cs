@@ -9,7 +9,8 @@ namespace Rezervacie.Api.Models.DTOs.Setup
         string Address,
         double Latitude,
         double Longitude,
-        string Slug
+        string Slug,
+        bool IsActive
     );
 
     public record PropertySetupResponse(

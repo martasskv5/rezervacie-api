@@ -149,6 +149,8 @@ public class DataController : ControllerBase
                 Latitude = data.Latitude,
                 Longitude = data.Longitude,
                 Slug = data.Slug,
+                IsActive = data.IsActive,
+                CreatedAt = DateTime.UtcNow
             };
             _context.Properties.Add(property);
             _context.SaveChanges();
@@ -163,7 +165,7 @@ public class DataController : ControllerBase
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public ActionResult PostAmenities(Get.Amenities data)
+    public ActionResult PostAmenities(Setup.AmenitySetupRequest data)
     {
         // Validate the incoming data
         if (string.IsNullOrEmpty(data.Name) || string.IsNullOrEmpty(data.IconSlug) || string.IsNullOrEmpty(data.IconPack))
