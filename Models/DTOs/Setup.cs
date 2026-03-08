@@ -19,6 +19,10 @@ namespace Rezervacie.Api.Models.DTOs.Setup
 
     public record AmenitySetupRequest(
         string PropertyId,
+        Amenity[] Amenities
+    );
+
+    public record Amenity(
         string Name,
         string IconSlug,
         string IconPack

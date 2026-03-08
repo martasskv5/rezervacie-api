@@ -168,7 +168,7 @@ public class DataController : ControllerBase
     public ActionResult PostAmenities(Setup.AmenitySetupRequest data)
     {
         // Validate the incoming data
-        if (string.IsNullOrEmpty(data.Name) || string.IsNullOrEmpty(data.IconSlug) || string.IsNullOrEmpty(data.IconPack))
+        if (data.Amenities == null || !data.Amenities.Any())
         {
             return BadRequest("All fields are required.");
         }
@@ -197,15 +197,25 @@ public class DataController : ControllerBase
         var propertyId = property.Id;
 
         // Create a new amenity based on the incoming data
-        var amenity = new Tables.Amenities
+        
+        for (int i = 0; i < data.Amenities.Length; i++)
         {
-            Id = Guid.NewGuid(),
-            PropertyId = propertyId,
-            Name = data.Name,
-            IconSlug = data.IconSlug,
-            IconPack = data.IconPack
-        };
-        _context.Amenities.Add(amenity);
+            var amenityData = data.Amenities[i];
+            if (string.IsNullOrEmpty(amenityData.Name) || string.IsNullOrEmpty(amenityData.IconSlug) || string.IsNullOrEmpty(amenityData.IconPack))
+            {
+                return BadRequest($"All fields are required for amenity at index {i}.");
+            }
+
+            var amenity = new Tables.Amenities
+            {
+                Id = Guid.NewGuid(),
+                PropertyId = propertyId,
+                Name = amenityData.Name,
+                IconSlug = amenityData.IconSlug,
+                IconPack = amenityData.IconPack
+            };
+            _context.Amenities.Add(amenity);
+        }
         _context.SaveChanges();
         return Ok();
     }
