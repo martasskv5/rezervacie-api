@@ -5,10 +5,12 @@ using Microsoft.AspNetCore.Mvc;
 using Rezervacie.Api.Models;
 using Rezervacie.Api.Constants;
 using Rezervacie.Api.Models.DTOs;
-using Rezervacie.Api.Models.DTOs.Setup;
 using Rezervacie.Api.Data;
+using System.Text.Json;
+using System.Globalization;
 using Get = Rezervacie.Api.Models.DTOs.Get;
 using Tables = Rezervacie.Api.Models.Tables;
+using Setup = Rezervacie.Api.Models.DTOs.Setup;
 
 namespace Rezervacie.Api.Controllers;
 
@@ -18,11 +20,13 @@ public class DataController : ControllerBase
 {
     private readonly ApplicationDbContext _context;
     private readonly ILogger<DataController> _logger;
+    private readonly IConfiguration _configuration;
 
-    public DataController(ApplicationDbContext context, ILogger<DataController> logger)
+    public DataController(ApplicationDbContext context, ILogger<DataController> logger, IConfiguration configuration)
     {
         _context = context;
         _logger = logger;
+        _configuration = configuration;
     }
 
     Guid? Slug2Id(string slug)
@@ -96,25 +100,114 @@ public class DataController : ControllerBase
         return Ok(images);
     }
 
+    static bool ValidatePropertySetup(Setup.PropertySetupRequest property)
+    {
+        if (
+            string.IsNullOrEmpty(property.Title) 
+            || string.IsNullOrEmpty(property.Description) 
+            || property.PricePerNight <= 0 
+            || property.MaxGuests <= 0 
+            || string.IsNullOrEmpty(property.City) 
+            || string.IsNullOrEmpty(property.Address)
+            || string.IsNullOrEmpty(property.Slug))
+        {
+            return false;
+        }
+        return true;
+    }
+
+    static bool ValidateAmenitySetup(Setup.Amenity[] amenities)
+    {
+        // Amenities are optional during setup.
+        if (amenities == null)
+        {
+            return false;
+        }
+        foreach (var amenity in amenities)
+        {
+            if (string.IsNullOrEmpty(amenity.Name) || string.IsNullOrEmpty(amenity.IconSlug) || string.IsNullOrEmpty(amenity.IconPack))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static bool ValidateImageSetup(IFormFile[] images)
+    {
+        if (images == null || images.Length == 0)
+        {
+            return false;
+        }
+        foreach (var image in images)
+        {
+            if (string.IsNullOrEmpty(image.FileName) || image.Length <= 0)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static bool ValidateSetup(Setup.SetupRequest setup, IFormFile[] images)
+    {
+        if (setup == null)
+        {
+            return false;
+        }
+        if (!ValidatePropertySetup(setup.Property))
+        {
+            return false;
+        }
+        if (!ValidateAmenitySetup(setup.Amenities))
+        {
+            return false;
+        }
+        if (!ValidateImageSetup(images))
+        {
+            return false;
+        }
+        return true;
+    }
+
     // Client Setup
     [Authorize]
     [HttpPost("setup")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(PropertySetupResponse))]
+    [Consumes("multipart/form-data")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(Setup.PropertySetupResponse))]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public ActionResult<PropertySetupResponse> PostSetup(Get.Properties data)
+    public async Task<ActionResult<Setup.PropertySetupResponse>> PostSetup([FromForm] Setup.SetupFormRequest formData)
     {
-        // Validate the incoming data
-        if (string.IsNullOrEmpty(data.Title) || string.IsNullOrEmpty(data.Description) || data.PricePerNight <= 0 ||
-            data.MaxGuests <= 0 || string.IsNullOrEmpty(data.City) ||
-            string.IsNullOrEmpty(data.Address) || data.Latitude == 0 ||
-            data.Longitude == 0 || string.IsNullOrEmpty(data.Slug))
+        Setup.PropertySetupRequest? propertyRequest;
+        Setup.Amenity[]? amenitiesRequest;
+        var jsonOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+
+        try
         {
-            return BadRequest("All fields are required.");
+            propertyRequest = JsonSerializer.Deserialize<Setup.PropertySetupRequest>(formData.Property, jsonOptions);
+            amenitiesRequest = JsonSerializer.Deserialize<Setup.Amenity[]>(formData.Amenities, jsonOptions);
+        }
+        catch (JsonException)
+        {
+            return BadRequest("Invalid setup payload format.");
+        }
+
+        if (propertyRequest == null || amenitiesRequest == null)
+        {
+            return BadRequest("Property and amenities are required.");
+        }
+
+        var data = new Setup.SetupRequest(propertyRequest, amenitiesRequest);
+
+        // Validate the incoming data
+        if (!ValidateSetup(data, formData.Images))
+        {
+            return BadRequest("Invalid setup payload. Ensure property fields are filled, amenities have name/icon values, and at least one image is uploaded.");
         }
 
         // Check if the slug is unique
-        if (_context.Properties.Any(p => p.Slug == data.Slug))
+        if (_context.Properties.Any(p => p.Slug == data.Property.Slug))
         {
             return BadRequest("Slug must be unique. A property with this slug already exists.");
         }
@@ -129,82 +222,213 @@ public class DataController : ControllerBase
         // Check if the user already has a property
         if (_context.Properties.Any(p => p.OwnerId == ownerId))
         {
-            return BadRequest("User already has a property. Only one property per user is allowed.");
+            return BadRequest("You already have a property. Only one property per user is allowed.");
         }
 
         if (Guid.TryParse(ownerId, out var ownerGuid))
         {
+            await using var transaction = await _context.Database.BeginTransactionAsync();
 
             // Create a new property based on the incoming data
+            var propertyData = data.Property;
+            var latitude = propertyData.Latitude;
+            var longitude = propertyData.Longitude;
+
+            if (latitude == 0 || longitude == 0)
+            {
+                // Call Nominatim API to get latitude and longitude from address
+                try
+                {
+                    var nominatimUrl = $"https://nominatim.openstreetmap.org/search?format=json&q={Uri.EscapeDataString(propertyData.Address)}";
+                    using var httpClient = new HttpClient();
+                    httpClient.DefaultRequestHeaders.Add("User-Agent", "Rezervacie-API/1.0");
+                    
+                    var response = await httpClient.GetAsync(nominatimUrl);
+                    if (response.IsSuccessStatusCode)
+                    {
+                        var content = await response.Content.ReadAsStringAsync();
+                        using var document = JsonDocument.Parse(content);
+                        var root = document.RootElement;
+
+                        if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() > 0)
+                        {
+                            var firstResult = root[0];
+                            var latString = firstResult.TryGetProperty("lat", out var latElement) ? latElement.GetString() : null;
+                            var lonString = firstResult.TryGetProperty("lon", out var lonElement) ? lonElement.GetString() : null;
+
+                            var parsedLat = double.TryParse(latString, NumberStyles.Float, CultureInfo.InvariantCulture, out var latValue);
+                            var parsedLon = double.TryParse(lonString, NumberStyles.Float, CultureInfo.InvariantCulture, out var lonValue);
+
+                            if (parsedLat && parsedLon)
+                            {
+                                latitude = latValue;
+                                longitude = lonValue;
+                                _logger.LogInformation("Geocoded address '{Address}' to ({Latitude}, {Longitude})", propertyData.Address, latitude, longitude);
+                            }
+                            else
+                            {
+                                _logger.LogWarning("Nominatim response for address '{Address}' did not contain parseable coordinates. lat='{Lat}', lon='{Lon}'", propertyData.Address, latString, lonString);
+                            }
+                        }
+                        else
+                        {
+                            _logger.LogWarning("Nominatim returned no results for address '{Address}'", propertyData.Address);
+                        }
+                    }
+                    else
+                    {
+                        _logger.LogWarning("Nominatim API returned status {StatusCode} for address '{Address}'", response.StatusCode, propertyData.Address);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed to geocode address '{Address}'. Using coordinates as provided.", propertyData.Address);
+                }
+            }
+
             var property = new Tables.Properties
             {
                 Id = Guid.NewGuid(),
                 OwnerId = ownerId,
-                Title = data.Title,
-                Description = data.Description,
-                PricePerNight = data.PricePerNight,
-                MaxGuests = data.MaxGuests,
-                City = data.City,
-                Address = data.Address,
-                Latitude = data.Latitude,
-                Longitude = data.Longitude,
-                Slug = data.Slug,
+                Title = propertyData.Title,
+                Description = propertyData.Description,
+                PricePerNight = propertyData.PricePerNight,
+                MaxGuests = propertyData.MaxGuests,
+                City = propertyData.City,
+                Address = propertyData.Address,
+                Latitude = latitude,
+                Longitude = longitude,
+                Slug = propertyData.Slug,
+                IsActive = propertyData.IsActive,
+                CreatedAt = DateTime.UtcNow
             };
             _context.Properties.Add(property);
-            _context.SaveChanges();
-            return Ok(new PropertySetupResponse(property.Id));
+            await _context.SaveChangesAsync();
+
+            Tables.Amenities[] amenitiesEntities = new Tables.Amenities[data.Amenities.Length];
+
+            for (int i = 0; i < data.Amenities.Length; i++)
+            {
+                var amenityData = data.Amenities[i];
+                amenitiesEntities[i] = new Tables.Amenities
+                {
+                    Id = Guid.NewGuid(),
+                    PropertyId = property.Id,
+                    Name = amenityData.Name,
+                    IconSlug = amenityData.IconSlug,
+                    IconPack = amenityData.IconPack
+                };
+            }
+
+            _context.Amenities.AddRange(amenitiesEntities);
+
+            Tables.PropertyImages[] images = new Tables.PropertyImages[formData.Images.Length];
+
+            for (int i = 0; i < formData.Images.Length; i++)
+            {
+                var imageData = formData.Images[i];
+
+                // Upload the image file to configured root path: {Uploads:RootPath}/{ownerId}/{propertyId}/{imageName}
+                var uploadRootPath = _configuration["Uploads:RootPath"];
+                if (string.IsNullOrWhiteSpace(uploadRootPath))
+                {
+                    uploadRootPath = Path.Combine("www", "rezervacie-images");
+                }
+
+                var uploadPath = Path.Combine(uploadRootPath, ownerId, property.Id.ToString());
+                if (!Directory.Exists(uploadPath))
+                {
+                    Directory.CreateDirectory(uploadPath);
+                }
+
+                var fileName = Guid.NewGuid().ToString() + Path.GetExtension(imageData.FileName);
+                var filePath = Path.Combine(uploadPath, fileName);
+
+                using (var stream = new FileStream(filePath, FileMode.Create))
+                {
+                    await imageData.CopyToAsync(stream);
+                }
+
+                // Here you would typically upload the image to a storage service and get the URL
+                // For demonstration purposes, we will just use a placeholder URL
+                var imageUrl = $"/images/{ownerId}/{property.Id}/{fileName}";
+
+                images[i] = new Tables.PropertyImages
+                {
+                    Id = Guid.NewGuid(),
+                    PropertyId = property.Id,
+                    ImageUrl = imageUrl,
+                    IsPrimary = i == 0, // Set the first image as primary
+                    SortOrder = i
+                };
+            }
+
+            _context.PropertyImages.AddRange(images);
+            await _context.SaveChangesAsync();
+            await transaction.CommitAsync();
+            return Ok(new Setup.PropertySetupResponse(property.Id));
         }
         return Unauthorized("User ID claim is missing.");
     }
 
 
-    [Authorize]
-    [HttpPost("setup/amenities")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public ActionResult PostAmenities(Get.Amenities data)
-    {
-        // Validate the incoming data
-        if (string.IsNullOrEmpty(data.Name) || string.IsNullOrEmpty(data.IconSlug) || string.IsNullOrEmpty(data.IconPack))
-        {
-            return BadRequest("All fields are required.");
-        }
+    // [Authorize]
+    // [HttpPost("setup/amenities")]
+    // [ProducesResponseType(StatusCodes.Status200OK)]
+    // [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    // [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    // public ActionResult PostAmenities(Setup.AmenitySetupRequest data)
+    // {
+    //     // Validate the incoming data
+    //     if (!ValidateAmenitySetup(data.Amenities))
+    //     {
+    //         return BadRequest("All fields are required.");
+    //     }
 
-        // Check if the property exists
-        var property = _context.Properties.FirstOrDefault(p => p.Id == Guid.Parse(data.PropertyId));
-        if (property == null)
-        {
-            return BadRequest("Property with the given ID does not exist.");
-        }
+    //     // Check if the property exists
+    //     var property = _context.Properties.FirstOrDefault(p => p.Id == Guid.Parse(data.PropertyId));
+    //     if (property == null)
+    //     {
+    //         return BadRequest("Property with the given ID does not exist.");
+    //     }
 
-        // Get the owner id from the authenticated user
-        var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (string.IsNullOrEmpty(ownerId))
-        {
-            return Unauthorized("User ID claim is missing.");
-        }
+    //     // Get the owner id from the authenticated user
+    //     var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+    //     if (string.IsNullOrEmpty(ownerId))
+    //     {
+    //         return Unauthorized("User ID claim is missing.");
+    //     }
 
-        // Check if the authenticated user is the owner of the property
-        if (property.OwnerId != ownerId)
-        {
-            return Unauthorized("You are not authorized to add amenities to this property.");
-        }
+    //     // Check if the authenticated user is the owner of the property
+    //     if (property.OwnerId != ownerId)
+    //     {
+    //         return Unauthorized("You are not authorized to add amenities to this property.");
+    //     }
 
-        // Get the property ID from user id
-        var propertyId = property.Id;
+    //     // Get the property ID from user id
+    //     var propertyId = property.Id;
 
-        // Create a new amenity based on the incoming data
-        var amenity = new Tables.Amenities
-        {
-            Id = Guid.NewGuid(),
-            PropertyId = propertyId,
-            Name = data.Name,
-            IconSlug = data.IconSlug,
-            IconPack = data.IconPack
-        };
-        _context.Amenities.Add(amenity);
-        _context.SaveChanges();
-        return Ok();
-    }
+    //     // Create a new amenity based on the incoming data
+    //     Tables.Amenities[] amenities = new Tables.Amenities[data.Amenities.Length];
+    //     for (int i = 0; i < data.Amenities.Length; i++)
+    //     {
+    //         var amenityData = data.Amenities[i];
+    //         if (string.IsNullOrEmpty(amenityData.Name) || string.IsNullOrEmpty(amenityData.IconSlug) || string.IsNullOrEmpty(amenityData.IconPack))
+    //         {
+    //             return BadRequest($"All fields are required for amenity at index {i}.");
+    //         }
+
+    //         var amenity = new Tables.Amenities
+    //         {
+    //             Id = Guid.NewGuid(),
+    //             PropertyId = propertyId,
+    //             Name = amenityData.Name,
+    //             IconSlug = amenityData.IconSlug,
+    //             IconPack = amenityData.IconPack
+    //         };
+    //         _context.Amenities.Add(amenity);
+    //     }
+    //     _context.SaveChanges();
+    //     return Ok();
+    // }
 }

@@ -1,7 +1,6 @@
 namespace Rezervacie.Api.Models.DTOs.Setup
 {
-
-    public record Properties(
+    public record PropertySetupRequest(
         string Title,
         string Description,
         decimal PricePerNight,
@@ -10,17 +9,33 @@ namespace Rezervacie.Api.Models.DTOs.Setup
         string Address,
         double Latitude,
         double Longitude,
-        string Slug
+        string Slug,
+        bool IsActive
     );
 
     public record PropertySetupResponse(
         Guid Id
     );
 
-    public record Amenities(
+    public record AmenitySetupRequest(
         string PropertyId,
+        Amenity[] Amenities
+    );
+
+    public record Amenity(
         string Name,
         string IconSlug,
         string IconPack
+    );
+
+    public record SetupRequest(
+        PropertySetupRequest Property,
+        Amenity[] Amenities
+    );
+
+    public record SetupFormRequest(
+        string Property,
+        string Amenities,
+        IFormFile[] Images
     );
 }

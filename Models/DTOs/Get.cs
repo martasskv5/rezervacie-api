@@ -30,3 +30,19 @@ public record PropertyImages(
     bool IsPrimary,
     int SortOrder
 );
+
+public record NominatimResponse(
+    string PlaceId,
+    string Licence,
+    string OsmType,
+    string OsmId,
+    string Lat,
+    string Lon,
+    string Category,
+    string Type,
+    int Importance,
+    string AddressType,
+    string Name,
+    string DisplayName,
+    string[] BoundingBox
+);
