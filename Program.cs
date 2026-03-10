@@ -2,12 +2,8 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Rezervacie.Api.Data;
-using Rezervacie.Api.Models;
-using Rezervacie.Api.Services;
 using Microsoft.OpenApi;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.IdentityModel.Tokens;
-using System.Text;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
@@ -16,61 +12,46 @@ builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseNpgsql
 
 builder.Services.AddAuthorization();
 
-// Authentication - JWT Bearer
-builder.Services.AddAuthentication(options =>
-{
-    options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
-    options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
-    options.DefaultScheme = JwtBearerDefaults.AuthenticationScheme;
-})
-.AddJwtBearer(options =>
-{
-    options.SaveToken = true;
-    options.RequireHttpsMetadata = false;
-    options.TokenValidationParameters = new TokenValidationParameters
-    {
-        ValidateIssuer = true,
-        ValidateAudience = true,
-        ValidAudience = builder.Configuration["JWT:ValidAudience"],
-        ValidIssuer = builder.Configuration["JWT:ValidIssuer"],
-        ClockSkew = TimeSpan.Zero,
-        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(builder.Configuration["JWT:Secret"]))
-    };
-    if (builder.Environment.IsDevelopment())
-    {
-        options.Events = new JwtBearerEvents
-        {
-            OnAuthenticationFailed = context =>
-            {
-                // Sanitize error message - remove newlines and control characters
-                var sanitizedMessage = context.Exception.Message
-                    .Replace("\n", " ")
-                    .Replace("\r", " ")
-                    .Replace("\t", " ");
-                context.Response.Headers.Add("X-Debug-Error", sanitizedMessage);
-                return Task.CompletedTask;
-            }
-        };
-    }
-});
+// Authentication
+// builder.Services.AddAuthentication(options =>
+//     {
+//         options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
+//         options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+//         options.DefaultScheme = JwtBearerDefaults.AuthenticationScheme;
+//     }
+//  )
+//    .AddJwtBearer(options =>
+//      {
+//          options.SaveToken = true;
+//          options.RequireHttpsMetadata = false;
+//          options.TokenValidationParameters = new TokenValidationParameters
+//          {
+//              ValidateIssuer = true,
+//              ValidateAudience = true,
+//              ValidAudience = builder.Configuration["JWT:ValidAudience"],
+//              ValidIssuer = builder.Configuration["JWT:ValidIssuer"],
+//              ClockSkew = TimeSpan.Zero,
+//              IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(builder.Configuration["JWT:Secret"]))
+//          };
+//          if (builder.Environment.IsDevelopment())
+//          {
+//              options.Events = new JwtBearerEvents
+//              {
+//                  OnAuthenticationFailed = context =>
+//                  {
+//                      context.Response.Headers.Add("X-Debug-Error", context.Exception.Message);
+//                      return Task.CompletedTask;
+//                  }
+//              };
+//          }
+//      }
+//     );
 
 // For Identity
-builder.Services.AddIdentityApiEndpoints<ApplicationUser>()
+builder.Services.AddIdentityApiEndpoints<IdentityUser>()
                 .AddRoles<IdentityRole>()
                 .AddEntityFrameworkStores<ApplicationDbContext>();
                 // .AddDefaultTokenProviders();
-
-builder.Services.Configure<IdentityOptions>(options =>
-{
-    // Vyžadovať potvrdený e-mail pre úspešné prihlásenie
-    options.SignIn.RequireConfirmedEmail = true;
-});
-
-// Email sender service
-builder.Services.AddHttpClient();
-builder.Services.AddSingleton<IEmailSender<ApplicationUser>, EmailSender>();
-builder.Services.AddSingleton<TwoFactorAuthenticationService>();
-
 // builder.Services.AddIdentityCore<ApplicationUser>()
 //                 .AddRoles<IdentityRole>()
 //                 .AddEntityFrameworkStores<AppDbContext>()
@@ -86,41 +67,25 @@ builder.Services.AddSingleton<TwoFactorAuthenticationService>();
 //     };
 // });
 
-builder.Services.AddScoped<ITokenService, TokenService>();
+// builder.Services.AddScoped<ITokenService, TokenService>();
 
 builder.Services.AddControllers();
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
+builder.Services.AddOpenApi();
 builder.Services.AddSwaggerGen(option =>
 {
-    option.SwaggerDoc("v1", new OpenApiInfo
+    option.SwaggerDoc("v1", new Microsoft.OpenApi.OpenApiInfo
     {
         Title = "Rezervacie.Api",
         Version = "v1"
     });
 
-    option.AddServer(new OpenApiServer
+    option.AddSecurityDefinition("Bearer", new Microsoft.OpenApi.OpenApiSecurityScheme
     {
-        Url = "/",
-        Description = "DEV path"
-    });
-
-    // Configure servers for pathBase if it exists
-    var pathBase = Environment.GetEnvironmentVariable("PATH_BASE") ?? builder.Configuration["PATH_BASE"];
-    if (!string.IsNullOrEmpty(pathBase))
-    {
-        option.AddServer(new OpenApiServer
-        {
-            Url = pathBase,
-            Description = "API proxy path"
-        });
-    }
-
-    option.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
-    {
-        In = ParameterLocation.Header,
+        In = Microsoft.OpenApi.ParameterLocation.Header,
         Description = "Please enter a valid token",
         Name = "Authorization",
-        Type = SecuritySchemeType.Http,
+        Type = Microsoft.OpenApi.SecuritySchemeType.Http,
         BearerFormat = "JWT",
         Scheme = "Bearer"
     });
@@ -134,19 +99,12 @@ builder.Services.AddSwaggerGen(option =>
 
 var app = builder.Build();
 
-// Set the base path for the app when behind a reverse proxy
-var pathBase = Environment.GetEnvironmentVariable("PATH_BASE") ?? app.Configuration["PATH_BASE"];
-if (!string.IsNullOrEmpty(pathBase))
-{
-    app.UsePathBase(pathBase);
-}
-
-// Map Identity API endpoints (login, refresh, etc.) - COMMENTED OUT: using custom AuthController endpoints instead
-// app.MapIdentityApi<ApplicationUser>();
+app.MapIdentityApi<IdentityUser>();
 
 // Configure the HTTP request pipeline.
 // if (app.Environment.IsDevelopment())
 // {
+    app.MapOpenApi();
     app.UseSwagger();
     app.UseSwaggerUI();
 // }
@@ -158,7 +116,7 @@ app.UseHttpsRedirection();
 app.UseAuthentication();
 app.UseAuthorization();
 
-app.MapGet("/", () => Results.Ok(new { status = "ok", service = "rezervacie-api", timestamp = DateTime.UtcNow, pathBase }));
+app.MapGet("/", () => Results.Ok(new { status = "ok", service = "rezervacie-api", timestamp = DateTime.UtcNow }));
 
 app.MapControllers();
 

@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Rezervacie.Api.Models;
 using Rezervacie.Api.Models.DTOs;
 using Rezervacie.Api.Constants;
 
@@ -11,13 +10,13 @@ namespace Rezervacie.Api.Controllers;
 [ApiController]
 public class UserController : ControllerBase
 {
-    private readonly UserManager<ApplicationUser> _userManager;
+    private readonly UserManager<IdentityUser> _userManager;
     private readonly RoleManager<IdentityRole> _roleManager;
     private readonly ILogger<UserController> _logger;
     // private readonly ITokenService _tokenService; // new code
     // private readonly AuthDbContext _context; // new code
 
-    public UserController(UserManager<ApplicationUser> userManager,
+    public UserController(UserManager<IdentityUser> userManager,
                  RoleManager<IdentityRole> roleManager,
                  ILogger<UserController> logger
                 //  ITokenService tokenService, AuthDbContext context;
