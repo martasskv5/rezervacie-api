@@ -27,4 +27,18 @@ namespace Rezervacie.Api.Models.DTOs.Setup
         string IconSlug,
         string IconPack
     );
+
+    public record ImageFile(
+        string Name,
+        long Size,
+        string? Preview,
+        long? LastModified,
+        IFormFile File
+    );
+
+    public record SetupRequest(
+        PropertySetupRequest Property,
+        Amenity[] Amenities,
+        ImageFile[] Images
+    );
 }
