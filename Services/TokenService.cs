@@ -10,9 +10,12 @@ using System.Security.Cryptography;
 public class TokenService : ITokenService
 {
     private readonly IConfiguration _configuration;
+    private readonly int _accessTokenMinutes;
+
     public TokenService(IConfiguration configuration)
     {
         _configuration = configuration;
+        _accessTokenMinutes = Math.Max(5, _configuration.GetValue<int?>("JWT:AccessTokenMinutes") ?? 120);
     }
 
     public string GenerateAccessToken(IEnumerable<Claim> claims)
@@ -28,7 +31,7 @@ public class TokenService : ITokenService
             Issuer = _configuration["JWT:ValidIssuer"],
             Audience = _configuration["JWT:ValidAudience"],
             Subject = new ClaimsIdentity(claims),
-            Expires = DateTime.Now.AddMinutes(15),
+            Expires = DateTime.Now.AddMinutes(_accessTokenMinutes),
             SigningCredentials = new SigningCredentials
                           (authSigningKey, SecurityAlgorithms.HmacSha256)
         };
