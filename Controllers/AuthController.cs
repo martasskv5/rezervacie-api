@@ -205,7 +205,7 @@ public class AuthController : ControllerBase
                 email = user.Email,
                 name = user.Name,
                 twoFactorEnabled = user.TwoFactorEnabled,
-                expiresIn = 15 * 60 // 15 minutes in seconds
+                expiresIn = Math.Max(5, _configuration.GetValue<int?>("JWT:AccessTokenMinutes") ?? 120) * 60
             };
 
             _logger.LogInformation("Login successful for user {Email}", user.Email);
@@ -289,7 +289,7 @@ public class AuthController : ControllerBase
                 message = "Token refreshed successfully",
                 accessToken = newAccessToken,
                 refreshToken = newRefreshToken,
-                expiresIn = 15 * 60 // 15 minutes in seconds
+                expiresIn = Math.Max(5, _configuration.GetValue<int?>("JWT:AccessTokenMinutes") ?? 120) * 60
             });
         }
         catch (SecurityTokenException ex)

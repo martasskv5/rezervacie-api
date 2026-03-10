@@ -6,6 +6,8 @@ using Rezervacie.Api.Models;
 using Rezervacie.Api.Constants;
 using Rezervacie.Api.Models.DTOs;
 using Rezervacie.Api.Data;
+using System.Text.Json;
+using System.Globalization;
 using Get = Rezervacie.Api.Models.DTOs.Get;
 using Tables = Rezervacie.Api.Models.Tables;
 using Setup = Rezervacie.Api.Models.DTOs.Setup;
@@ -18,11 +20,13 @@ public class DataController : ControllerBase
 {
     private readonly ApplicationDbContext _context;
     private readonly ILogger<DataController> _logger;
+    private readonly IConfiguration _configuration;
 
-    public DataController(ApplicationDbContext context, ILogger<DataController> logger)
+    public DataController(ApplicationDbContext context, ILogger<DataController> logger, IConfiguration configuration)
     {
         _context = context;
         _logger = logger;
+        _configuration = configuration;
     }
 
     Guid? Slug2Id(string slug)
@@ -114,7 +118,8 @@ public class DataController : ControllerBase
 
     static bool ValidateAmenitySetup(Setup.Amenity[] amenities)
     {
-        if (amenities == null || amenities.Length == 0)
+        // Amenities are optional during setup.
+        if (amenities == null)
         {
             return false;
         }
@@ -128,7 +133,7 @@ public class DataController : ControllerBase
         return true;
     }
 
-    static bool ValidateImageSetup(Setup.ImageFile[] images)
+    static bool ValidateImageSetup(IFormFile[] images)
     {
         if (images == null || images.Length == 0)
         {
@@ -136,7 +141,7 @@ public class DataController : ControllerBase
         }
         foreach (var image in images)
         {
-            if (string.IsNullOrEmpty(image.Name) || image.Size <= 0 || image.File == null)
+            if (string.IsNullOrEmpty(image.FileName) || image.Length <= 0)
             {
                 return false;
             }
@@ -144,7 +149,7 @@ public class DataController : ControllerBase
         return true;
     }
 
-    static bool ValidateSetup(Setup.SetupRequest setup)
+    static bool ValidateSetup(Setup.SetupRequest setup, IFormFile[] images)
     {
         if (setup == null)
         {
@@ -158,7 +163,7 @@ public class DataController : ControllerBase
         {
             return false;
         }
-        if (!ValidateImageSetup(setup.Images))
+        if (!ValidateImageSetup(images))
         {
             return false;
         }
@@ -168,15 +173,37 @@ public class DataController : ControllerBase
     // Client Setup
     [Authorize]
     [HttpPost("setup")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(Setup.SetupRequest))]
+    [Consumes("multipart/form-data")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(Setup.PropertySetupResponse))]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public async Task<ActionResult<Setup.SetupRequest>> PostSetup(Setup.SetupRequest data)
+    public async Task<ActionResult<Setup.PropertySetupResponse>> PostSetup([FromForm] Setup.SetupFormRequest formData)
     {
-        // Validate the incoming data
-        if (!ValidateSetup(data))
+        Setup.PropertySetupRequest? propertyRequest;
+        Setup.Amenity[]? amenitiesRequest;
+        var jsonOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+
+        try
         {
-            return BadRequest("All fields are required.");
+            propertyRequest = JsonSerializer.Deserialize<Setup.PropertySetupRequest>(formData.Property, jsonOptions);
+            amenitiesRequest = JsonSerializer.Deserialize<Setup.Amenity[]>(formData.Amenities, jsonOptions);
+        }
+        catch (JsonException)
+        {
+            return BadRequest("Invalid setup payload format.");
+        }
+
+        if (propertyRequest == null || amenitiesRequest == null)
+        {
+            return BadRequest("Property and amenities are required.");
+        }
+
+        var data = new Setup.SetupRequest(propertyRequest, amenitiesRequest);
+
+        // Validate the incoming data
+        if (!ValidateSetup(data, formData.Images))
+        {
+            return BadRequest("Invalid setup payload. Ensure property fields are filled, amenities have name/icon values, and at least one image is uploaded.");
         }
 
         // Check if the slug is unique
@@ -200,6 +227,7 @@ public class DataController : ControllerBase
 
         if (Guid.TryParse(ownerId, out var ownerGuid))
         {
+            await using var transaction = await _context.Database.BeginTransactionAsync();
 
             // Create a new property based on the incoming data
             var propertyData = data.Property;
@@ -209,18 +237,52 @@ public class DataController : ControllerBase
             if (latitude == 0 || longitude == 0)
             {
                 // Call Nominatim API to get latitude and longitude from address
-                var nominatimUrl = $"https://nominatim.openstreetmap.org/search?format=json&q={Uri.EscapeDataString(propertyData.Address)}";
-                using var httpClient = new HttpClient();
-                var response = httpClient.GetAsync(nominatimUrl).Result;
-                if (response.IsSuccessStatusCode)
+                try
                 {
-                    var content = response.Content.ReadAsStringAsync().Result;
-                    var nominatimResults = System.Text.Json.JsonSerializer.Deserialize<List<Get.NominatimResponse>>(content);
-                    if (nominatimResults != null && nominatimResults.Count > 0)
+                    var nominatimUrl = $"https://nominatim.openstreetmap.org/search?format=json&q={Uri.EscapeDataString(propertyData.Address)}";
+                    using var httpClient = new HttpClient();
+                    httpClient.DefaultRequestHeaders.Add("User-Agent", "Rezervacie-API/1.0");
+                    
+                    var response = await httpClient.GetAsync(nominatimUrl);
+                    if (response.IsSuccessStatusCode)
                     {
-                        latitude = double.Parse(nominatimResults[0].Lat);
-                        longitude = double.Parse(nominatimResults[0].Lon);
+                        var content = await response.Content.ReadAsStringAsync();
+                        using var document = JsonDocument.Parse(content);
+                        var root = document.RootElement;
+
+                        if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() > 0)
+                        {
+                            var firstResult = root[0];
+                            var latString = firstResult.TryGetProperty("lat", out var latElement) ? latElement.GetString() : null;
+                            var lonString = firstResult.TryGetProperty("lon", out var lonElement) ? lonElement.GetString() : null;
+
+                            var parsedLat = double.TryParse(latString, NumberStyles.Float, CultureInfo.InvariantCulture, out var latValue);
+                            var parsedLon = double.TryParse(lonString, NumberStyles.Float, CultureInfo.InvariantCulture, out var lonValue);
+
+                            if (parsedLat && parsedLon)
+                            {
+                                latitude = latValue;
+                                longitude = lonValue;
+                                _logger.LogInformation("Geocoded address '{Address}' to ({Latitude}, {Longitude})", propertyData.Address, latitude, longitude);
+                            }
+                            else
+                            {
+                                _logger.LogWarning("Nominatim response for address '{Address}' did not contain parseable coordinates. lat='{Lat}', lon='{Lon}'", propertyData.Address, latString, lonString);
+                            }
+                        }
+                        else
+                        {
+                            _logger.LogWarning("Nominatim returned no results for address '{Address}'", propertyData.Address);
+                        }
                     }
+                    else
+                    {
+                        _logger.LogWarning("Nominatim API returned status {StatusCode} for address '{Address}'", response.StatusCode, propertyData.Address);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed to geocode address '{Address}'. Using coordinates as provided.", propertyData.Address);
                 }
             }
 
@@ -241,13 +303,14 @@ public class DataController : ControllerBase
                 CreatedAt = DateTime.UtcNow
             };
             _context.Properties.Add(property);
+            await _context.SaveChangesAsync();
 
-            Tables.Amenities[] amenities = new Tables.Amenities[data.Amenities.Length];
+            Tables.Amenities[] amenitiesEntities = new Tables.Amenities[data.Amenities.Length];
 
             for (int i = 0; i < data.Amenities.Length; i++)
             {
                 var amenityData = data.Amenities[i];
-                amenities[i] = new Tables.Amenities
+                amenitiesEntities[i] = new Tables.Amenities
                 {
                     Id = Guid.NewGuid(),
                     PropertyId = property.Id,
@@ -257,27 +320,33 @@ public class DataController : ControllerBase
                 };
             }
 
-            _context.Amenities.AddRange(amenities);
+            _context.Amenities.AddRange(amenitiesEntities);
 
-            Tables.PropertyImages[] images = new Tables.PropertyImages[data.Images.Length];
+            Tables.PropertyImages[] images = new Tables.PropertyImages[formData.Images.Length];
 
-            for (int i = 0; i < data.Images.Length; i++)
+            for (int i = 0; i < formData.Images.Length; i++)
             {
-                var imageData = data.Images[i];
+                var imageData = formData.Images[i];
 
-                // Upload the image file to /www/rezervacie-images/{onwerId}/{propertyId}/{imageName}
-                var uploadPath = Path.Combine("www", "rezervacie-images", ownerId, property.Id.ToString(), imageData.Name);
-                if (!Directory.Exists(Path.GetDirectoryName(uploadPath)))
+                // Upload the image file to configured root path: {Uploads:RootPath}/{ownerId}/{propertyId}/{imageName}
+                var uploadRootPath = _configuration["Uploads:RootPath"];
+                if (string.IsNullOrWhiteSpace(uploadRootPath))
                 {
-                    Directory.CreateDirectory(Path.GetDirectoryName(uploadPath));
+                    uploadRootPath = Path.Combine("www", "rezervacie-images");
                 }
 
-                var fileName = Guid.NewGuid().ToString() + Path.GetExtension(imageData.Name);
+                var uploadPath = Path.Combine(uploadRootPath, ownerId, property.Id.ToString());
+                if (!Directory.Exists(uploadPath))
+                {
+                    Directory.CreateDirectory(uploadPath);
+                }
+
+                var fileName = Guid.NewGuid().ToString() + Path.GetExtension(imageData.FileName);
                 var filePath = Path.Combine(uploadPath, fileName);
 
                 using (var stream = new FileStream(filePath, FileMode.Create))
                 {
-                    await imageData.File.CopyToAsync(stream);
+                    await imageData.CopyToAsync(stream);
                 }
 
                 // Here you would typically upload the image to a storage service and get the URL
@@ -295,7 +364,8 @@ public class DataController : ControllerBase
             }
 
             _context.PropertyImages.AddRange(images);
-            _context.SaveChanges();
+            await _context.SaveChangesAsync();
+            await transaction.CommitAsync();
             return Ok(new Setup.PropertySetupResponse(property.Id));
         }
         return Unauthorized("User ID claim is missing.");
