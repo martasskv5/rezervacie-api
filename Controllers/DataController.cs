@@ -431,4 +431,27 @@ public class DataController : ControllerBase
     //     _context.SaveChanges();
     //     return Ok();
     // }
+
+    [Authorize]
+    [HttpGet("my-property")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(Guid?))]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<Guid?> GetMyProperty()
+    {
+        var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(ownerId))
+        {
+            return Unauthorized("User ID claim is missing.");
+        }
+
+        var property = _context.Properties.FirstOrDefault(p => p.OwnerId == ownerId);
+        if (property == null)
+        {
+            return NotFound("You do not have a property yet.");
+        }
+
+        return Ok(property.Id);
+    }
+
 }
