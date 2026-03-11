@@ -177,6 +177,12 @@ public class AuthController : ControllerBase
             new Claim("TwoFactorEnabled", user.TwoFactorEnabled.ToString())
         };
 
+        var roles = await _userManager.GetRolesAsync(user);
+        foreach (var role in roles)
+        {
+            claims.Add(new Claim(ClaimTypes.Role, role));
+        }
+
         _logger.LogInformation("Creating JWT token for user {UserId} ({Email}) with claims: NameIdentifier={NameIdentifier}", 
             user.Id, user.Email, user.Id);
 
