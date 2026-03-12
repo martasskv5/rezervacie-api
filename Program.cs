@@ -18,12 +18,14 @@ builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy("TwoFactorRequired", policy =>
     {
+        policy.AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme);
         policy.RequireAuthenticatedUser();
         policy.RequireClaim("TwoFactorEnabled", bool.TrueString);
     });
 
     options.AddPolicy("AuthenticatedOnly", policy =>
     {
+        policy.AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme);
         policy.RequireAuthenticatedUser();
     });
 
