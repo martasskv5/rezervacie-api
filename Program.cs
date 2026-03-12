@@ -14,7 +14,23 @@ var builder = WebApplication.CreateBuilder(args);
 string connectionString = builder.Configuration.GetConnectionString("default");
 builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseNpgsql(connectionString));
 
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy("TwoFactorRequired", policy =>
+    {
+        policy.AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme);
+        policy.RequireAuthenticatedUser();
+        policy.RequireClaim("TwoFactorEnabled", bool.TrueString);
+    });
+
+    options.AddPolicy("AuthenticatedOnly", policy =>
+    {
+        policy.AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme);
+        policy.RequireAuthenticatedUser();
+    });
+
+    options.DefaultPolicy = options.GetPolicy("TwoFactorRequired")!;
+});
 
 // Authentication - JWT Bearer
 builder.Services.AddAuthentication(options =>
