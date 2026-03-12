@@ -83,7 +83,9 @@ public class AuthController : ControllerBase
             message = "Registrácia úspešná. Skontrolujte svoj e-mail pre potvrdenie účtu.",
             userId = user.Id,
             email = user.Email,
-            name = user.Name
+            name = user.Name,
+            requiresTwoFactorSetup = true,
+            nextStep = "Confirm your email, then sign in and complete 2FA setup"
         });
     }
 
@@ -211,6 +213,7 @@ public class AuthController : ControllerBase
                 email = user.Email,
                 name = user.Name,
                 twoFactorEnabled = user.TwoFactorEnabled,
+                requiresTwoFactorSetup = !user.TwoFactorEnabled,
                 expiresIn = Math.Max(5, _configuration.GetValue<int?>("JWT:AccessTokenMinutes") ?? 120) * 60
             };
 
@@ -433,7 +436,7 @@ public class AuthController : ControllerBase
         return Ok(new { message = "Ak účet existuje a nie je overený, overovací e-mail bol odoslaný." });
     }
 
-    [Authorize]
+    [Authorize(Policy = "AuthenticatedOnly")]
     [HttpGet("2fa/setup")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -472,7 +475,7 @@ public class AuthController : ControllerBase
         }
     }
 
-    [Authorize]
+    [Authorize(Policy = "AuthenticatedOnly")]
     [HttpPost("2fa/validate")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -510,46 +513,52 @@ public class AuthController : ControllerBase
 
         _logger.LogInformation("2FA enabled for user {UserId}", user.Id);
 
-        return Ok(new { 
+        var claims = new List<Claim>
+        {
+            new Claim(ClaimTypes.NameIdentifier, user.Id),
+            new Claim(ClaimTypes.Email, user.Email!),
+            new Claim(ClaimTypes.Name, user.Name),
+            new Claim("TwoFactorEnabled", bool.TrueString)
+        };
+
+        var roles = await _userManager.GetRolesAsync(user);
+        foreach (var role in roles)
+        {
+            claims.Add(new Claim(ClaimTypes.Role, role));
+        }
+
+        var accessToken = _tokenService.GenerateAccessToken(claims);
+        var refreshToken = _tokenService.GenerateRefreshToken();
+
+        await _userManager.SetAuthenticationTokenAsync(
+            user,
+            "ReservacieAPI",
+            "RefreshToken",
+            refreshToken);
+
+        return Ok(new
+        {
             message = "Two-factor authentication enabled successfully!",
-            twoFactorEnabled = true
+            twoFactorEnabled = true,
+            accessToken,
+            refreshToken,
+            expiresIn = Math.Max(5, _configuration.GetValue<int?>("JWT:AccessTokenMinutes") ?? 120) * 60
         });
     }
 
     [Authorize]
     [HttpPost("2fa/disable")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public async Task<ActionResult> DisableTwoFactor()
+    public ActionResult DisableTwoFactor()
     {
-        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        var user = await _userManager.FindByIdAsync(userId);
-        
-        if (user == null)
+        return BadRequest(new
         {
-            return Unauthorized(new { message = "User not found" });
-        }
-
-        // Disable 2FA
-        user.TwoFactorEnabled = false;
-        user.TwoFactorSecretKey = null;
-        
-        var result = await _userManager.UpdateAsync(user);
-        
-        if (!result.Succeeded)
-        {
-            return BadRequest(new { message = "Failed to disable 2FA" });
-        }
-
-        _logger.LogInformation("2FA disabled for user {UserId}", user.Id);
-
-        return Ok(new { 
-            message = "Two-factor authentication disabled",
-            twoFactorEnabled = false
+            message = "Disabling two-factor authentication is not allowed. 2FA is required for all protected endpoints."
         });
     }
 
-    [Authorize]
+    [Authorize(Policy = "AuthenticatedOnly")]
     [HttpGet("2fa/status")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
