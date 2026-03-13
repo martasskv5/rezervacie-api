@@ -1,6 +1,5 @@
 using QRCoder.Core;
 using OtpNet;
-using System.Drawing;
 using Microsoft.Extensions.Logging;
 
 namespace Rezervacie.Api.Services
@@ -39,16 +38,17 @@ namespace Rezervacie.Api.Services
             return uri;
         }
 
-        public Bitmap GenerateQrCodeImage(string qrCodeUri)
+        public string GenerateQrCodeBase64(string qrCodeUri)
         {
-            // Generate the QR code image
+            // Generate QR code PNG bytes to avoid System.Drawing/Bitmap usage on Linux.
             var qrGenerator = new QRCodeGenerator();
             var qrCodeData = qrGenerator.CreateQrCode(qrCodeUri, QRCodeGenerator.ECCLevel.Q);
-            var qrCode = new QRCode(qrCodeData);
+            var qrCode = new PngByteQRCode(qrCodeData);
+            var qrCodeBytes = qrCode.GetGraphic(20);
             
-            _logger.LogInformation("Generated QR code image");
+            _logger.LogInformation("Generated QR code PNG bytes");
             
-            return qrCode.GetGraphic(20);
+            return Convert.ToBase64String(qrCodeBytes);
         }
 
         public bool ValidateOtpCode(string secretKey, string code)
