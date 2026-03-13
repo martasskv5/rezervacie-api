@@ -4,7 +4,6 @@ using Microsoft.AspNetCore.Mvc;
 using Rezervacie.Api.Models;
 using Rezervacie.Api.Models.DTOs;
 using Rezervacie.Api.Services;
-using System.Drawing.Imaging;
 using System.Security.Claims;
 using System.IdentityModel.Tokens.Jwt;
 using Microsoft.IdentityModel.Tokens;
@@ -454,25 +453,18 @@ public class AuthController : ControllerBase
         // Generate a new secret key
         var secretKey = _twoFactorAuthService.GenerateSecretKey();
 
-        // Generate QR code URI and image
+        // Generate QR code URI and Base64 PNG (cross-platform)
         var qrCodeUri = _twoFactorAuthService.GenerateQrCodeUri(secretKey, user.Email!);
-        var qrCodeImage = _twoFactorAuthService.GenerateQrCodeImage(qrCodeUri);
+        var qrCodeBase64 = _twoFactorAuthService.GenerateQrCodeBase64(qrCodeUri);
 
-        // Convert QR code image to Base64
-        using (var ms = new MemoryStream())
+        // Return the setup details to the client (temporary, not yet saved)
+        return Ok(new OtpSetupResponse
         {
-            qrCodeImage.Save(ms, ImageFormat.Png);
-            var qrCodeBase64 = Convert.ToBase64String(ms.ToArray());
-
-            // Return the setup details to the client (temporary, not yet saved)
-            return Ok(new OtpSetupResponse
-            {
-                SecretKey = secretKey,
-                QrCodeUri = qrCodeUri,
-                QrCodeBase64 = qrCodeBase64,
-                Message = "Scan the QR code with your authenticator app, then verify with the 6-digit code"
-            });
-        }
+            SecretKey = secretKey,
+            QrCodeUri = qrCodeUri,
+            QrCodeBase64 = qrCodeBase64,
+            Message = "Scan the QR code with your authenticator app, then verify with the 6-digit code"
+        });
     }
 
     [Authorize(Policy = "AuthenticatedOnly")]
