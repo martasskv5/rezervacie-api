@@ -12,21 +12,22 @@ steps:
   persistCredentials: true  # Allows the pipeline to use the local git credentials
 
 - script: |
-    # Configure git identity
     git config --global user.email "azure-pipeline@dev.azure.com"
     git config --global user.name "Azure Pipeline"
 
-    # Define variables
-    # Replace <github_username> and <repo_name> with your details
-    # The GITHUB_PAT is pulled from your pipeline's secret variables
-    REPO_URL="https://$(GITHUB_PAT)@github.com/martasskv5/rezervacie-api.git"
+    # Optimization: Increase buffer for large transfers
+    git config --global http.postBuffer 524288000
     
-    # Get current branch name (e.g., master or develop)
+    # Optimization: Disable compression if network is unstable
+    git config --global core.compression 0
+
+    REPO_URL="https://$(GITHUB_PAT)@://github.com"
     BRANCH_NAME=$(Build.SourceBranchName)
     
     echo "Syncing branch: $BRANCH_NAME to GitHub..."
 
-    # Add GitHub as a remote and push the current branch
     git remote add github $REPO_URL
-    git push github HEAD:refs/heads/$BRANCH_NAME --force
+    
+    # Use --no-thin to prevent 'remote unpack failed' errors
+    git push github HEAD:refs/heads/$BRANCH_NAME --force --no-thin
   displayName: 'Sync Azure Repo to GitHub'
