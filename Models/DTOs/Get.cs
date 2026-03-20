@@ -11,7 +11,7 @@ public record Properties(
     string Address,
     double Latitude,
     double Longitude,
-    string IsActive,
+    bool IsActive,
     string Slug
 );
 

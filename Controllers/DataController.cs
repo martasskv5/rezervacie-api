@@ -35,6 +35,19 @@ public class DataController : ControllerBase
         return property?.Id;
     }
 
+    bool ValidateProperty(Get.Properties property)
+    {
+        if (property == null)
+        {
+            return false;
+        }
+        if (string.IsNullOrEmpty(property.Title) || string.IsNullOrEmpty(property.Description) || property.PricePerNight <= 0 || property.MaxGuests <= 0 || string.IsNullOrEmpty(property.City) || string.IsNullOrEmpty(property.Address))
+        {
+            return false;
+        }
+        return true;
+    }
+
     [HttpGet("{slug}/properties")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(Get.Properties))]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -103,11 +116,11 @@ public class DataController : ControllerBase
     static bool ValidatePropertySetup(Setup.PropertySetupRequest property)
     {
         if (
-            string.IsNullOrEmpty(property.Title) 
-            || string.IsNullOrEmpty(property.Description) 
-            || property.PricePerNight <= 0 
-            || property.MaxGuests <= 0 
-            || string.IsNullOrEmpty(property.City) 
+            string.IsNullOrEmpty(property.Title)
+            || string.IsNullOrEmpty(property.Description)
+            || property.PricePerNight <= 0
+            || property.MaxGuests <= 0
+            || string.IsNullOrEmpty(property.City)
             || string.IsNullOrEmpty(property.Address)
             || string.IsNullOrEmpty(property.Slug))
         {
@@ -242,7 +255,7 @@ public class DataController : ControllerBase
                     var nominatimUrl = $"https://nominatim.openstreetmap.org/search?format=json&q={Uri.EscapeDataString(propertyData.Address)}";
                     using var httpClient = new HttpClient();
                     httpClient.DefaultRequestHeaders.Add("User-Agent", "Rezervacie-API/1.0");
-                    
+
                     var response = await httpClient.GetAsync(nominatimUrl);
                     if (response.IsSuccessStatusCode)
                     {
@@ -434,10 +447,10 @@ public class DataController : ControllerBase
 
     [Authorize]
     [HttpGet("my-property")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(Guid?))]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(Get.Properties))]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<Guid?> GetMyProperty()
+    public ActionResult<Get.Properties> GetMyProperty()
     {
         var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrEmpty(ownerId))
@@ -451,7 +464,48 @@ public class DataController : ControllerBase
             return NotFound("You do not have a property yet.");
         }
 
-        return Ok(property.Id);
+        return Ok(property);
     }
+
+    [Authorize]
+    [HttpPatch("my-property")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status500InternalServerError)]
+    public ActionResult PatchProperties(Get.Properties updatedProperty)
+    {
+        if (!ValidateProperty(updatedProperty))
+        {
+            return BadRequest("Invalid property data.");
+        }
+
+        var property = _context.Properties.FirstOrDefault(p => p.Id == updatedProperty.Id);
+        if (property == null)
+        {
+            return NotFound("Property with the given ID not found.");
+        }
+
+        try
+        {
+            property.Title = updatedProperty.Title;
+            property.Description = updatedProperty.Description;
+            property.PricePerNight = updatedProperty.PricePerNight;
+            property.MaxGuests = updatedProperty.MaxGuests;
+            property.City = updatedProperty.City;
+            property.Address = updatedProperty.Address;
+            property.Latitude = updatedProperty.Latitude;
+            property.Longitude = updatedProperty.Longitude;
+            property.IsActive = updatedProperty.IsActive;
+            _context.SaveChanges();
+            return Ok();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to update property with ID {PropertyId}", updatedProperty.Id);
+            return StatusCode(StatusCodes.Status500InternalServerError, "An error occurred while updating the property.");
+        }
+    }
+
 
 }
