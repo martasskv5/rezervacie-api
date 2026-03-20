@@ -161,7 +161,7 @@ public class DataController : ControllerBase
 
         // For demonstration purposes, we return a static list of image URLs.
         // In a real application, you would retrieve these from your database or storage service.
-        var images = _context.PropertyImages; //.Where(i => i.PropertyId == propertyId).ToList();
+        var images = _context.PropertyImages.Where(i => i.PropertyId == propertyId).ToList();
 
         return Ok(images);
     }
