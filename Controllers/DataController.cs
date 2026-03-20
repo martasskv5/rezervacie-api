@@ -11,6 +11,7 @@ using System.Globalization;
 using Get = Rezervacie.Api.Models.DTOs.Get;
 using Tables = Rezervacie.Api.Models.Tables;
 using Setup = Rezervacie.Api.Models.DTOs.Setup;
+using Patch = Rezervacie.Api.Models.DTOs.Patch;
 
 namespace Rezervacie.Api.Controllers;
 
@@ -18,6 +19,7 @@ namespace Rezervacie.Api.Controllers;
 [ApiController]
 public class DataController : ControllerBase
 {
+    
     private readonly ApplicationDbContext _context;
     private readonly ILogger<DataController> _logger;
     private readonly IConfiguration _configuration;
@@ -33,6 +35,70 @@ public class DataController : ControllerBase
     {
         var property = _context.Properties.FirstOrDefault(p => p.Slug == slug);
         return property?.Id;
+    }
+
+    bool ValidateProperty(Get.Properties property)
+    {
+        if (property == null)
+        {
+            return false;
+        }
+        if (string.IsNullOrEmpty(property.Title) || string.IsNullOrEmpty(property.Description) || property.PricePerNight <= 0 || property.MaxGuests <= 0 || string.IsNullOrEmpty(property.City) || string.IsNullOrEmpty(property.Address))
+        {
+            return false;
+        }
+        return true;
+    }
+
+    static bool ValidatePropertyPatch(Patch.PatchMyPropertyRequest patch)
+    {
+        var hasChanges =
+            patch.Title is not null
+            || patch.Description is not null
+            || patch.PricePerNight.HasValue
+            || patch.MaxGuests.HasValue
+            || patch.City is not null
+            || patch.Address is not null
+            || patch.Latitude.HasValue
+            || patch.Longitude.HasValue
+            || patch.IsActive.HasValue;
+
+        if (!hasChanges)
+        {
+            return false;
+        }
+
+        if (patch.Title is not null && string.IsNullOrWhiteSpace(patch.Title))
+        {
+            return false;
+        }
+
+        if (patch.Description is not null && string.IsNullOrWhiteSpace(patch.Description))
+        {
+            return false;
+        }
+
+        if (patch.City is not null && string.IsNullOrWhiteSpace(patch.City))
+        {
+            return false;
+        }
+
+        if (patch.Address is not null && string.IsNullOrWhiteSpace(patch.Address))
+        {
+            return false;
+        }
+
+        if (patch.PricePerNight.HasValue && patch.PricePerNight.Value <= 0)
+        {
+            return false;
+        }
+
+        if (patch.MaxGuests.HasValue && patch.MaxGuests.Value <= 0)
+        {
+            return false;
+        }
+
+        return true;
     }
 
     [HttpGet("{slug}/properties")]
@@ -95,7 +161,7 @@ public class DataController : ControllerBase
 
         // For demonstration purposes, we return a static list of image URLs.
         // In a real application, you would retrieve these from your database or storage service.
-        var images = _context.PropertyImages; //.Where(i => i.PropertyId == propertyId).ToList();
+        var images = _context.PropertyImages.Where(i => i.PropertyId == propertyId).ToList();
 
         return Ok(images);
     }
@@ -103,11 +169,11 @@ public class DataController : ControllerBase
     static bool ValidatePropertySetup(Setup.PropertySetupRequest property)
     {
         if (
-            string.IsNullOrEmpty(property.Title) 
-            || string.IsNullOrEmpty(property.Description) 
-            || property.PricePerNight <= 0 
-            || property.MaxGuests <= 0 
-            || string.IsNullOrEmpty(property.City) 
+            string.IsNullOrEmpty(property.Title)
+            || string.IsNullOrEmpty(property.Description)
+            || property.PricePerNight <= 0
+            || property.MaxGuests <= 0
+            || string.IsNullOrEmpty(property.City)
             || string.IsNullOrEmpty(property.Address)
             || string.IsNullOrEmpty(property.Slug))
         {
@@ -242,7 +308,7 @@ public class DataController : ControllerBase
                     var nominatimUrl = $"https://nominatim.openstreetmap.org/search?format=json&q={Uri.EscapeDataString(propertyData.Address)}";
                     using var httpClient = new HttpClient();
                     httpClient.DefaultRequestHeaders.Add("User-Agent", "Rezervacie-API/1.0");
-                    
+
                     var response = await httpClient.GetAsync(nominatimUrl);
                     if (response.IsSuccessStatusCode)
                     {
@@ -434,10 +500,10 @@ public class DataController : ControllerBase
 
     [Authorize]
     [HttpGet("my-property")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(Guid?))]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(Get.Properties))]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<Guid?> GetMyProperty()
+    public ActionResult<Get.Properties> GetMyProperty()
     {
         var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrEmpty(ownerId))
@@ -451,7 +517,91 @@ public class DataController : ControllerBase
             return NotFound("You do not have a property yet.");
         }
 
-        return Ok(property.Id);
+        return Ok(property);
     }
+
+    [Authorize]
+    [HttpPatch("my-property")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(Get.Properties))]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status500InternalServerError)]
+    public ActionResult<Get.Properties> PatchProperties([FromBody] Patch.PatchMyPropertyRequest patch)
+    {
+        if (!ValidatePropertyPatch(patch))
+        {
+            return BadRequest("Invalid patch payload.");
+        }
+
+        var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(ownerId))
+        {
+            return Unauthorized("User ID claim is missing.");
+        }
+
+        var property = _context.Properties.FirstOrDefault(p => p.OwnerId == ownerId);
+        if (property == null)
+        {
+            return NotFound("You do not have a property yet.");
+        }
+
+        try
+        {
+            if (patch.Title is not null)
+            {
+                property.Title = patch.Title;
+            }
+
+            if (patch.Description is not null)
+            {
+                property.Description = patch.Description;
+            }
+
+            if (patch.PricePerNight.HasValue)
+            {
+                property.PricePerNight = patch.PricePerNight.Value;
+            }
+
+            if (patch.MaxGuests.HasValue)
+            {
+                property.MaxGuests = patch.MaxGuests.Value;
+            }
+
+            if (patch.City is not null)
+            {
+                property.City = patch.City;
+            }
+
+            if (patch.Address is not null)
+            {
+                property.Address = patch.Address;
+            }
+
+            if (patch.Latitude.HasValue)
+            {
+                property.Latitude = patch.Latitude.Value;
+            }
+
+            if (patch.Longitude.HasValue)
+            {
+                property.Longitude = patch.Longitude.Value;
+            }
+
+            if (patch.IsActive.HasValue)
+            {
+                property.IsActive = patch.IsActive.Value;
+            }
+
+            _context.SaveChanges();
+            return Ok(property);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to update property with ID {PropertyId}", property.Id);
+            return StatusCode(StatusCodes.Status500InternalServerError, "An error occurred while updating the property.");
+        }
+    }
+
 
 }
