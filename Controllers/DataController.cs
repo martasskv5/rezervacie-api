@@ -603,5 +603,47 @@ public class DataController : ControllerBase
         }
     }
 
+    [Authorize]
+    [HttpGet("my-amenities")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(IEnumerable<Get.Amenities>))]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<IEnumerable<Get.Amenities>> GetMyAmenities() {
+        var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(ownerId))
+        {
+            return Unauthorized("User ID claim is missing.");
+        }
 
+        var property = _context.Properties.FirstOrDefault(p => p.OwnerId == ownerId);
+        if (property == null)
+        {
+            return NotFound("You do not have a property yet.");
+        }
+
+        var amenities = _context.Amenities.Where(a => a.PropertyId == property.Id).ToList();
+        return Ok(amenities);
+    }
+
+    [Authorize]
+    [HttpGet("my-images")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(IEnumerable<Get.PropertyImages>))]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<IEnumerable<Get.PropertyImages>> GetMyImages() {
+        var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(ownerId))
+        {
+            return Unauthorized("User ID claim is missing.");
+        }
+
+        var property = _context.Properties.FirstOrDefault(p => p.OwnerId == ownerId);
+        if (property == null)
+        {
+            return NotFound("You do not have a property yet.");
+        }
+
+        var images = _context.PropertyImages.Where(i => i.PropertyId == property.Id).ToList();
+        return Ok(images);
+    }
 }
