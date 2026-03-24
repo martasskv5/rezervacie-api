@@ -19,7 +19,7 @@ namespace Rezervacie.Api.Controllers;
 [ApiController]
 public class DataController : ControllerBase
 {
-    
+
     private readonly ApplicationDbContext _context;
     private readonly ILogger<DataController> _logger;
     private readonly IConfiguration _configuration;
@@ -608,7 +608,8 @@ public class DataController : ControllerBase
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(IEnumerable<Get.Amenities>))]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<IEnumerable<Get.Amenities>> GetMyAmenities() {
+    public ActionResult<IEnumerable<Get.Amenities>> GetMyAmenities()
+    {
         var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrEmpty(ownerId))
         {
@@ -626,11 +627,65 @@ public class DataController : ControllerBase
     }
 
     [Authorize]
+    [HttpPatch("my-amenities")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public ActionResult PatchMyAmenities([FromBody] Patch.PatchMyAmenityRequest[] patch)
+    {
+        if (patch == null || patch.Length == 0)
+        {
+            return BadRequest("At least one field must be provided for update.");
+        }
+
+        var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(ownerId))        {
+            return Unauthorized("User ID claim is missing.");
+        }
+
+        var property = _context.Properties.FirstOrDefault(p => p.OwnerId == ownerId);
+        if (property == null)        {
+            return NotFound("You do not have a property yet.");
+        }
+
+        var amenities = _context.Amenities.Where(a => a.PropertyId == property.Id).ToList();
+        
+        foreach (var patchAmenity in patch)
+        {
+            var amenity = amenities.FirstOrDefault(a => a.Id.ToString() == patchAmenity.Id);
+            if (amenity == null)
+            {
+                return BadRequest($"Amenity with ID {patchAmenity.Id} not found.");
+            }
+
+            if (patchAmenity.Name is not null && patchAmenity.Name != amenity.Name)
+            {
+                amenity.Name = patchAmenity.Name;
+            }
+
+            if (patchAmenity.IconSlug is not null && patchAmenity.IconSlug != amenity.IconSlug)
+            {
+                amenity.IconSlug = patchAmenity.IconSlug;
+            }
+
+            if (patchAmenity.IconPack is not null && patchAmenity.IconPack != amenity.IconPack)
+            {
+                amenity.IconPack = patchAmenity.IconPack;
+            }
+        }
+
+        _context.SaveChanges();
+        return Ok(amenities);
+    }
+
+    [Authorize]
     [HttpGet("my-images")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(IEnumerable<Get.PropertyImages>))]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<IEnumerable<Get.PropertyImages>> GetMyImages() {
+    public ActionResult<IEnumerable<Get.PropertyImages>> GetMyImages()
+    {
         var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrEmpty(ownerId))
         {
@@ -644,6 +699,61 @@ public class DataController : ControllerBase
         }
 
         var images = _context.PropertyImages.Where(i => i.PropertyId == property.Id).ToList();
+        return Ok(images);
+    }
+
+    [Authorize]
+    [HttpPatch("my-images")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public ActionResult PatchMyImages([FromBody] Patch.PatchMyImageRequest[] patch)
+    {
+        if (patch == null || patch.Length == 0)
+        {
+            return BadRequest("At least one field must be provided for update.");
+        }
+
+        var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(ownerId))
+        {
+            return Unauthorized("User ID claim is missing.");
+        }
+
+        var property = _context.Properties.FirstOrDefault(p => p.OwnerId == ownerId);
+        if (property == null)
+        {
+            return NotFound("You do not have a property yet.");
+        }
+
+        var images = _context.PropertyImages.Where(i => i.PropertyId == property.Id).ToList();
+
+        foreach (var patchImage in patch)
+        {
+            var image = images.FirstOrDefault(i => i.Id.ToString() == patchImage.Id);
+            if (image == null)
+            {
+                return BadRequest($"Image with ID {patchImage.Id} not found.");
+            }
+
+            if (patchImage.ImageUrl is not null && patchImage.ImageUrl != image.ImageUrl)
+            {
+                image.ImageUrl = patchImage.ImageUrl;
+            }
+
+            if (patchImage.IsPrimary.HasValue && patchImage.IsPrimary.Value != image.IsPrimary)
+            {
+                image.IsPrimary = patchImage.IsPrimary.Value;
+            }
+
+            if (patchImage.SortOrder.HasValue && patchImage.SortOrder.Value != image.SortOrder)
+            {
+                image.SortOrder = patchImage.SortOrder.Value;
+            }
+        }
+
+        _context.SaveChanges();
         return Ok(images);
     }
 }

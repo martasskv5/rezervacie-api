@@ -12,3 +12,19 @@ public sealed record PatchMyPropertyRequest
     public double? Longitude { get; init; }
     public bool? IsActive { get; init; }
 }
+
+public sealed record PatchMyAmenityRequest
+{
+    public string? Id { get; init; }
+    public string? Name { get; init; }
+    public string? IconSlug { get; init; }
+    public string? IconPack { get; init; }
+}
+
+public sealed record PatchMyImageRequest
+{
+    public string? Id { get; init; }
+    public string? ImageUrl { get; init; }
+    public bool? IsPrimary { get; init; }
+    public int? SortOrder { get; init; }
+}
