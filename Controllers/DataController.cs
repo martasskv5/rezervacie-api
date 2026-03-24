@@ -8,6 +8,7 @@ using Rezervacie.Api.Models.DTOs;
 using Rezervacie.Api.Data;
 using System.Text.Json;
 using System.Globalization;
+using System.Security.Cryptography;
 using Get = Rezervacie.Api.Models.DTOs.Get;
 using Tables = Rezervacie.Api.Models.Tables;
 using Setup = Rezervacie.Api.Models.DTOs.Setup;
@@ -19,7 +20,7 @@ namespace Rezervacie.Api.Controllers;
 [ApiController]
 public class DataController : ControllerBase
 {
-    
+
     private readonly ApplicationDbContext _context;
     private readonly ILogger<DataController> _logger;
     private readonly IConfiguration _configuration;
@@ -29,6 +30,97 @@ public class DataController : ControllerBase
         _context = context;
         _logger = logger;
         _configuration = configuration;
+    }
+
+    private string GetUploadRootPath()
+    {
+        var uploadRootPath = _configuration["Uploads:RootPath"];
+        if (string.IsNullOrWhiteSpace(uploadRootPath))
+        {
+            uploadRootPath = Path.Combine("www", "rezervacie-images");
+        }
+
+        return uploadRootPath;
+    }
+
+    private string EnsureUploadPath(string ownerId, Guid propertyId)
+    {
+        var uploadRootPath = GetUploadRootPath();
+        var uploadPath = Path.Combine(uploadRootPath, ownerId, propertyId.ToString());
+        if (!Directory.Exists(uploadPath))
+        {
+            Directory.CreateDirectory(uploadPath);
+        }
+
+        return uploadPath;
+    }
+
+    private static string CreateHashedFileName(string originalFileName)
+    {
+        var fileExtension = Path.GetExtension(originalFileName);
+        var salt = Guid.NewGuid().ToString("N");
+        var source = $"{originalFileName}|{DateTime.UtcNow.Ticks}|{salt}";
+        var hashBytes = SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(source));
+        var hash = Convert.ToHexString(hashBytes).ToLowerInvariant();
+        return $"{hash}{fileExtension}";
+    }
+
+    private async Task<List<Tables.PropertyImages>> SaveImagesAsync(string ownerId, Guid propertyId, IFormFile[] images)
+    {
+        var uploadPath = EnsureUploadPath(ownerId, propertyId);
+        var currentImagesCount = _context.PropertyImages.Count(i => i.PropertyId == propertyId);
+        var createdImages = new List<Tables.PropertyImages>();
+
+        for (int i = 0; i < images.Length; i++)
+        {
+            var imageFile = images[i];
+            if (imageFile.Length <= 0)
+            {
+                continue;
+            }
+
+            var fileName = CreateHashedFileName(imageFile.FileName);
+            var filePath = Path.Combine(uploadPath, fileName);
+
+            await using (var stream = new FileStream(filePath, FileMode.Create))
+            {
+                await imageFile.CopyToAsync(stream);
+            }
+
+            var imageUrl = $"/images/{ownerId}/{propertyId}/{fileName}";
+            var imageEntity = new Tables.PropertyImages
+            {
+                Id = Guid.NewGuid(),
+                PropertyId = propertyId,
+                ImageUrl = imageUrl,
+                IsPrimary = currentImagesCount == 0 && i == 0,
+                SortOrder = currentImagesCount + i,
+            };
+
+            createdImages.Add(imageEntity);
+        }
+
+        return createdImages;
+    }
+
+    private static void NormalizeImageOrdering(List<Tables.PropertyImages> images)
+    {
+        if (images.Count == 0)
+        {
+            return;
+        }
+
+        var ordered = images
+            .OrderBy(i => i.SortOrder)
+            .ThenByDescending(i => i.IsPrimary)
+            .ThenBy(i => i.Id)
+            .ToList();
+
+        for (int index = 0; index < ordered.Count; index++)
+        {
+            ordered[index].SortOrder = index;
+            ordered[index].IsPrimary = index == 0;
+        }
     }
 
     Guid? Slug2Id(string slug)
@@ -603,5 +695,339 @@ public class DataController : ControllerBase
         }
     }
 
+    [Authorize]
+    [HttpGet("my-amenities")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(IEnumerable<Get.Amenities>))]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<IEnumerable<Get.Amenities>> GetMyAmenities()
+    {
+        var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(ownerId))
+        {
+            return Unauthorized("User ID claim is missing.");
+        }
+
+        var property = _context.Properties.FirstOrDefault(p => p.OwnerId == ownerId);
+        if (property == null)
+        {
+            return NotFound("You do not have a property yet.");
+        }
+
+        var amenities = _context.Amenities.Where(a => a.PropertyId == property.Id).ToList();
+        return Ok(amenities);
+    }
+
+    [Authorize]
+    [HttpPatch("my-amenities")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public ActionResult PatchMyAmenities([FromBody] Patch.PatchMyAmenityRequest[] patch)
+    {
+        if (patch == null)
+        {
+            return BadRequest("Patch payload is required.");
+        }
+
+        var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(ownerId))
+        {
+            return Unauthorized("User ID claim is missing.");
+        }
+
+        var property = _context.Properties.FirstOrDefault(p => p.OwnerId == ownerId);
+        if (property == null)
+        {
+            return NotFound("You do not have a property yet.");
+        }
+
+        var amenities = _context.Amenities.Where(a => a.PropertyId == property.Id).ToList();
+        var amenityMap = amenities.ToDictionary(a => a.Id);
+        var submittedIds = new HashSet<Guid>();
+
+        foreach (var patchAmenity in patch)
+        {
+            if (string.IsNullOrWhiteSpace(patchAmenity.Name)
+                || string.IsNullOrWhiteSpace(patchAmenity.IconSlug)
+                || string.IsNullOrWhiteSpace(patchAmenity.IconPack))
+            {
+                return BadRequest("Name, iconSlug and iconPack are required for each amenity.");
+            }
+
+            if (string.IsNullOrWhiteSpace(patchAmenity.Id))
+            {
+                var newAmenity = new Tables.Amenities
+                {
+                    Id = Guid.NewGuid(),
+                    PropertyId = property.Id,
+                    Name = patchAmenity.Name,
+                    IconSlug = patchAmenity.IconSlug,
+                    IconPack = patchAmenity.IconPack,
+                };
+
+                _context.Amenities.Add(newAmenity);
+                submittedIds.Add(newAmenity.Id);
+                continue;
+            }
+
+            if (!Guid.TryParse(patchAmenity.Id, out var amenityId))
+            {
+                return BadRequest($"Invalid amenity ID format: {patchAmenity.Id}.");
+            }
+
+            if (!amenityMap.TryGetValue(amenityId, out var amenity))
+            {
+                return BadRequest($"Amenity with ID {patchAmenity.Id} not found.");
+            }
+
+            amenity.Name = patchAmenity.Name;
+            amenity.IconSlug = patchAmenity.IconSlug;
+            amenity.IconPack = patchAmenity.IconPack;
+            submittedIds.Add(amenityId);
+        }
+
+        var amenitiesToDelete = amenities.Where(a => !submittedIds.Contains(a.Id)).ToList();
+        if (amenitiesToDelete.Count != 0)
+        {
+            _context.Amenities.RemoveRange(amenitiesToDelete);
+        }
+
+        _context.SaveChanges();
+        var updatedAmenities = _context.Amenities.Where(a => a.PropertyId == property.Id).ToList();
+        return Ok(updatedAmenities);
+    }
+
+    [Authorize]
+    [HttpGet("my-images")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(IEnumerable<Get.PropertyImages>))]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<IEnumerable<Get.PropertyImages>> GetMyImages()
+    {
+        var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(ownerId))
+        {
+            return Unauthorized("User ID claim is missing.");
+        }
+
+        var property = _context.Properties.FirstOrDefault(p => p.OwnerId == ownerId);
+        if (property == null)
+        {
+            return NotFound("You do not have a property yet.");
+        }
+
+        var images = _context.PropertyImages.Where(i => i.PropertyId == property.Id).ToList();
+        return Ok(images);
+    }
+
+    [Authorize]
+    [HttpPost("my-images")]
+    [Consumes("multipart/form-data")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(IEnumerable<Get.PropertyImages>))]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<IEnumerable<Get.PropertyImages>>> PostMyImages([FromForm] IFormFile[] images)
+    {
+        if (images == null || images.Length == 0)
+        {
+            return BadRequest("At least one image file is required.");
+        }
+
+        var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(ownerId))
+        {
+            return Unauthorized("User ID claim is missing.");
+        }
+
+        var property = _context.Properties.FirstOrDefault(p => p.OwnerId == ownerId);
+        if (property == null)
+        {
+            return NotFound("You do not have a property yet.");
+        }
+
+        var createdImages = await SaveImagesAsync(ownerId, property.Id, images);
+
+        if (createdImages.Count == 0)
+        {
+            return BadRequest("No valid image files were provided.");
+        }
+
+        _context.PropertyImages.AddRange(createdImages);
+
+        var allImages = _context.PropertyImages
+            .Where(i => i.PropertyId == property.Id)
+            .ToList();
+        NormalizeImageOrdering(allImages);
+
+        await _context.SaveChangesAsync();
+        return Ok(createdImages.OrderBy(i => i.SortOrder).ToList());
+    }
+
+    [Authorize]
+    [HttpDelete("my-images")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(IEnumerable<Get.PropertyImages>))]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public ActionResult<IEnumerable<Get.PropertyImages>> DeleteMyImages([FromBody] string[] imageIds)
+    {
+        if (imageIds == null || imageIds.Length == 0)
+        {
+            return BadRequest("At least one image ID is required.");
+        }
+
+        var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(ownerId))
+        {
+            return Unauthorized("User ID claim is missing.");
+        }
+
+        var property = _context.Properties.FirstOrDefault(p => p.OwnerId == ownerId);
+        if (property == null)
+        {
+            return NotFound("You do not have a property yet.");
+        }
+
+        var parsedIds = new List<Guid>();
+        foreach (var imageId in imageIds)
+        {
+            if (!Guid.TryParse(imageId, out var parsedId))
+            {
+                return BadRequest($"Invalid image ID format: {imageId}");
+            }
+
+            parsedIds.Add(parsedId);
+        }
+
+        var imagesToDelete = _context.PropertyImages
+            .Where(i => i.PropertyId == property.Id && parsedIds.Contains(i.Id))
+            .ToList();
+
+        if (imagesToDelete.Count != parsedIds.Count)
+        {
+            return BadRequest("One or more images were not found.");
+        }
+
+        var uploadRootPath = _configuration["Uploads:RootPath"];
+        if (string.IsNullOrWhiteSpace(uploadRootPath))
+        {
+            uploadRootPath = Path.Combine("www", "rezervacie-images");
+        }
+
+        foreach (var image in imagesToDelete)
+        {
+            if (!string.IsNullOrWhiteSpace(image.ImageUrl) && image.ImageUrl.StartsWith("/images/", StringComparison.OrdinalIgnoreCase))
+            {
+                var relativePath = image.ImageUrl["/images/".Length..]
+                    .Replace('/', Path.DirectorySeparatorChar)
+                    .TrimStart(Path.DirectorySeparatorChar);
+                var absolutePath = Path.Combine(uploadRootPath, relativePath);
+
+                if (System.IO.File.Exists(absolutePath))
+                {
+                    System.IO.File.Delete(absolutePath);
+                }
+            }
+        }
+
+        _context.PropertyImages.RemoveRange(imagesToDelete);
+
+        var remainingImages = _context.PropertyImages
+            .Where(i => i.PropertyId == property.Id)
+            .ToList();
+        NormalizeImageOrdering(remainingImages);
+
+        _context.SaveChanges();
+        return Ok(remainingImages.OrderBy(i => i.SortOrder).ToList());
+    }
+
+    [Authorize]
+    [HttpPatch("my-images")]
+    [Consumes("multipart/form-data")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(IEnumerable<Get.PropertyImages>))]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<IEnumerable<Get.PropertyImages>>> PatchMyImagesMultipart([FromForm] Patch.PatchMyImagesFormRequest formData)
+    {
+        var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(ownerId))
+        {
+            return Unauthorized("User ID claim is missing.");
+        }
+
+        var property = _context.Properties.FirstOrDefault(p => p.OwnerId == ownerId);
+        if (property == null)
+        {
+            return NotFound("You do not have a property yet.");
+        }
+
+        var createdImages = new List<Tables.PropertyImages>();
+        if (formData.Images is { Length: > 0 })
+        {
+            createdImages = await SaveImagesAsync(ownerId, property.Id, formData.Images);
+            if (createdImages.Count > 0)
+            {
+                _context.PropertyImages.AddRange(createdImages);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(formData.Patch))
+        {
+            Patch.PatchMyImageRequest[]? patch;
+            try
+            {
+                patch = JsonSerializer.Deserialize<Patch.PatchMyImageRequest[]>(formData.Patch, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            }
+            catch (JsonException)
+            {
+                return BadRequest("Invalid patch payload format.");
+            }
+
+            if (patch != null)
+            {
+                var images = _context.PropertyImages.Where(i => i.PropertyId == property.Id).ToList();
+                foreach (var patchImage in patch)
+                {
+                    var image = images.FirstOrDefault(i => i.Id.ToString() == patchImage.Id);
+                    if (image == null)
+                    {
+                        return BadRequest($"Image with ID {patchImage.Id} not found.");
+                    }
+
+                    if (patchImage.ImageUrl is not null && patchImage.ImageUrl != image.ImageUrl)
+                    {
+                        image.ImageUrl = patchImage.ImageUrl;
+                    }
+
+                    if (patchImage.IsPrimary.HasValue && patchImage.IsPrimary.Value != image.IsPrimary)
+                    {
+                        image.IsPrimary = patchImage.IsPrimary.Value;
+                    }
+
+                    if (patchImage.SortOrder.HasValue && patchImage.SortOrder.Value != image.SortOrder)
+                    {
+                        image.SortOrder = patchImage.SortOrder.Value;
+                    }
+                }
+            }
+        }
+
+        if ((formData.Images == null || formData.Images.Length == 0) && string.IsNullOrWhiteSpace(formData.Patch))
+        {
+            return BadRequest("At least one field must be provided for update.");
+        }
+
+        var normalizedImages = _context.PropertyImages
+            .Where(i => i.PropertyId == property.Id)
+            .ToList();
+        NormalizeImageOrdering(normalizedImages);
+
+        await _context.SaveChangesAsync();
+        return Ok(normalizedImages.OrderBy(i => i.SortOrder).ToList());
+    }
 
 }
