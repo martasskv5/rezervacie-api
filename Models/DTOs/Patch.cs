@@ -28,3 +28,9 @@ public sealed record PatchMyImageRequest
     public bool? IsPrimary { get; init; }
     public int? SortOrder { get; init; }
 }
+
+public sealed record PatchMyImagesFormRequest
+{
+    public string? Patch { get; init; }
+    public IFormFile[]? Images { get; init; }
+}
