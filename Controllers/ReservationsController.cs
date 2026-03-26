@@ -12,24 +12,23 @@ namespace Rezervacie.Api.Controllers;
 public class ReservationsController : ControllerBase
 {
     private readonly ApplicationDbContext db;
+    private readonly ApplicationDbContext _context;
     public ReservationsController(ApplicationDbContext context)
     {
-        this.db = context;
+        db = context;
+        _context = context;
     }
 
-    private async Task<string> SlugToId(string slug)
+    Guid? Slug2Id(string slug)
     {
-        string OwnerId = await db.Properties
-            .Where(p => p.Slug == slug)
-            .Select(p => p.Id)
-            .FirstOrDefaultAsync();
-        return OwnerId;
+        var property = _context.Properties.FirstOrDefault(p => p.Slug == slug);
+        return property?.Id;
     }
 
-    [HttpGet("{slug}/GetReservations", Name = "GetReservations")]
+    [HttpGet("{slug}", Name = "GetReservations")]
     public async Task<ActionResult<IEnumerable<ReservationData>>> GetReservations(string slug)
     {
-        string Id = await SlugToId(slug);
+        Guid? Id = Slug2Id(slug);
         if (Id == null)
         {
             return NotFound("Property not found.");
@@ -39,10 +38,10 @@ public class ReservationsController : ControllerBase
             .Where(r => r.PropertyId == Id)
             .Select(r => new ReservationData
             {
-                Id = r.Id,
+                Id = r.Id.ToString(),
                 StartDate = r.CheckIn,
                 EndDate = r.CheckOut,
-                // SpacesUsed = r.SpacesUsed
+                SpacesUsed = r.SpacesUsed
             })
             .ToListAsync();
         return Ok(reservations);
