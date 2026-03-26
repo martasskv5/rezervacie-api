@@ -3,7 +3,7 @@
 # Configuration
 APP_NAME="rezervacie-api"
 PUBLISH_DIR="./bin/Debug/net10.0/publish" # Update to your .NET version
-TARGET_DIR="/var/www/$APP_NAME"
+TARGET_DIR="/www/$APP_NAME"
 SERVICE_FILE="$APP_NAME.service"
 
 echo "🚀 Starting deployment for $APP_NAME..."
