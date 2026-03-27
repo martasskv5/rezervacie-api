@@ -36,6 +36,7 @@ public class ReservationsController : ControllerBase
 
         var reservations = await db.Reservations
             .Where(r => r.PropertyId == Id)
+            .Where(r => r.CheckOut > DateTime.UtcNow) // Only future reservations
             .Select(r => new ReservationData
             {
                 Id = r.Id.ToString(),
