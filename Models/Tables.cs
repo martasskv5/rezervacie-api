@@ -55,6 +55,7 @@ public class Reservations
     public decimal TotalPrice { get; set; }
     public string Status { get; set; }
     public DateTime CreatedAt { get; set; }
+    public int SpacesUsed { get; set; } // Nové pole pro počet využitých míst/izieb
 }
 
 public class Reviews

@@ -12,59 +12,39 @@ namespace Rezervacie.Api.Controllers;
 public class ReservationsController : ControllerBase
 {
     private readonly ApplicationDbContext db;
+    private readonly ApplicationDbContext _context;
     public ReservationsController(ApplicationDbContext context)
     {
-        this.db = context;
+        db = context;
+        _context = context;
     }
 
-
-    [HttpGet("{userName}/GetReservations", Name = "GetReservations")]
-    public async Task<ActionResult<IEnumerable<ReservationData>>> GetReservations(string userName)
+    Guid? Slug2Id(string slug)
     {
-        if (!Regex.IsMatch(userName, "^[A-Za-z0-9_-]+$"))
+        var property = _context.Properties.FirstOrDefault(p => p.Slug == slug);
+        return property?.Id;
+    }
+
+    [HttpGet("{slug}", Name = "GetReservations")]
+    public async Task<ActionResult<IEnumerable<ReservationData>>> GetReservations(string slug)
+    {
+        Guid? Id = Slug2Id(slug);
+        if (Id == null)
         {
-            return BadRequest("Invalid user name.");
+            return NotFound("Property not found.");
         }
 
-        // Target table name pattern: r-{username}-Reservations (with quotes for hyphens)
-        var tableName = $"\"r-{userName}-Reservations\"";
-        var sql = $"SELECT \"Start\", \"End\", \"Spaces\" FROM {tableName} WHERE \"End\" >= @today ORDER BY \"Start\"";
-
-        var results = new List<ReservationData>();
-
-        await using var connection = db.Database.GetDbConnection();
-        await connection.OpenAsync();
-
-        await using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        var todayParam = command.CreateParameter();
-        todayParam.ParameterName = "@today";
-        todayParam.Value = DateTime.UtcNow.Date;
-        command.Parameters.Add(todayParam);
-
-        try
-        {
-            await using var reader = await command.ExecuteReaderAsync();
-            while (await reader.ReadAsync())
+        var reservations = await db.Reservations
+            .Where(r => r.PropertyId == Id)
+            .Where(r => r.CheckOut > DateTime.UtcNow) // Only future reservations
+            .Select(r => new ReservationData
             {
-                results.Add(new ReservationData
-                {
-                    StartDate = reader.GetDateTime(0),
-                    EndDate = reader.GetDateTime(1),
-                    SpacesUsed = reader.GetInt32(2)
-                });
-            }
-        }
-        catch (DbException ex) when (ex.Message.Contains("does not exist", StringComparison.OrdinalIgnoreCase))
-        {
-            return NotFound($"Reservation table for user '{userName}' not found.");
-        }
-
-        if (results.Count == 0)
-        {
-            return NotFound();
-        }
-
-        return Ok(results);
+                Id = r.Id.ToString(),
+                StartDate = r.CheckIn,
+                EndDate = r.CheckOut,
+                SpacesUsed = r.SpacesUsed
+            })
+            .ToListAsync();
+        return Ok(reservations);
     }
 }
