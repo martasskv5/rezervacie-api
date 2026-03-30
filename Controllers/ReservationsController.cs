@@ -8,6 +8,7 @@ using System.Security.Claims;
 using Get = Rezervacie.Api.Models.DTOs.Get;
 using Tables = Rezervacie.Api.Models.Tables;
 using Patch = Rezervacie.Api.Models.DTOs.Patch;
+using Post = Rezervacie.Api.Models.DTOs.Post;
 using Microsoft.AspNetCore.Authorization;
 
 namespace Rezervacie.Api.Controllers;
@@ -52,6 +53,61 @@ public class ReservationsController : ControllerBase
             ))
             .ToListAsync();
         return Ok(reservations);
+    }
+
+    [HttpPost("{slug}/create", Name = "CreateReservation")]
+    [ProducesResponseType(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> CreateReservation(string slug, [FromBody] Post.CreateReservationRequest request)
+    {
+        Guid? Id = Slug2Id(slug);
+        if (Id == null)        {
+            return NotFound("Property not found.");
+        }
+
+        if (!DateTime.TryParse(request.CheckIn, out DateTime checkIn) ||
+            !DateTime.TryParse(request.CheckOut, out DateTime checkOut))
+        {
+            return BadRequest("Invalid date format. Use ISO 8601 format (e.g., 2024-12-31).");
+        }
+
+        // Check if the date range is valid
+        if (checkIn >= checkOut)
+        {            
+            return BadRequest("Check-in date must be before check-out date.");
+        }
+
+        // Check if there are enough spaces available for the requested date range
+        var overlappingReservations = await db.Reservations
+            .Where(r => r.PropertyId == Id)
+            .Where(r => r.CheckIn < checkOut && r.CheckOut > checkIn)
+            .ToListAsync();
+        int spacesUsed = overlappingReservations.Sum(r => r.SpacesUsed);
+        var property = await db.Properties.FindAsync(Id);
+        if (property == null) return NotFound("Property not found.");
+
+        if (spacesUsed + request.SpacesUsed > property.MaxGuests)
+        {
+            return BadRequest("Not enough spaces available for the selected date range.");
+        }
+
+        var reservation = new Tables.Reservations
+        {
+            Id = Guid.NewGuid(),
+            PropertyId = Id.Value,
+            GuestName = request.GuestName,
+            GuestEmail = request.GuestEmail,
+            CheckIn = checkIn,
+            CheckOut = checkOut,
+            SpacesUsed = request.SpacesUsed,
+            TotalPrice = (decimal)(checkOut - checkIn).TotalDays * property.PricePerNight * request.SpacesUsed,
+            Status = "Confirmed",
+            CreatedAt = DateTime.UtcNow
+        };
+        db.Reservations.Add(reservation);
+        await db.SaveChangesAsync();
+        return CreatedAtRoute("GetReservation", new { id = reservation.Id }, reservation);
     }
 
     [Authorize]
