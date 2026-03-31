@@ -26,6 +26,8 @@ public class ReservationsController : ControllerBase
     }
 
     [HttpGet("{slug}", Name = "GetReservations")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<IEnumerable<ReservationData>>> GetReservations(string slug)
     {
         Guid? Id = Slug2Id(slug);
