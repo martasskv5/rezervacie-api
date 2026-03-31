@@ -46,3 +46,23 @@ public record NominatimResponse(
     string DisplayName,
     string[] BoundingBox
 );
+
+public record ReservationData(
+    string Id,
+    DateTime StartDate,
+    DateTime EndDate,
+    int SpacesUsed
+);
+
+public record AllReservations(
+    string Id,
+    string propertyId,
+    string GuestName,
+    string GuestEmail,
+    DateTime CheckIn,
+    DateTime CheckOut,
+    decimal TotalPrice,
+    string Status,
+    DateTime CreatedAt,
+    int SpacesUsed
+);
