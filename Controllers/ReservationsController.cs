@@ -1,15 +1,16 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
-using Rezervacie.Api.Models.DTOs;
-using Rezervacie.Api.Data;
 using Microsoft.EntityFrameworkCore;
-using System.Data.Common;
-using System.Text.RegularExpressions;
+using System.Globalization;
 using System.Security.Claims;
-using Get = Rezervacie.Api.Models.DTOs.Get;
+using Rezervacie.Api.Data;
+using Rezervacie.Api.Models;
+using Rezervacie.Api.Services;
 using Tables = Rezervacie.Api.Models.Tables;
+using Get = Rezervacie.Api.Models.DTOs.Get;
 using Patch = Rezervacie.Api.Models.DTOs.Patch;
 using Post = Rezervacie.Api.Models.DTOs.Post;
-using Microsoft.AspNetCore.Authorization;
 
 namespace Rezervacie.Api.Controllers;
 
@@ -19,10 +20,13 @@ public class ReservationsController : ControllerBase
 {
     private readonly ApplicationDbContext db;
     private readonly ApplicationDbContext _context;
-    public ReservationsController(ApplicationDbContext context)
+    private readonly EmailSender emailSender;
+
+    public ReservationsController(ApplicationDbContext context, EmailSender emailSender)
     {
         db = context;
         _context = context;
+        this.emailSender = emailSender;
     }
 
     Guid? Slug2Id(string slug)
@@ -66,11 +70,22 @@ public class ReservationsController : ControllerBase
             return NotFound("Property not found.");
         }
 
-        if (!DateTime.TryParse(request.CheckIn, out DateTime checkIn) ||
-            !DateTime.TryParse(request.CheckOut, out DateTime checkOut))
+        if (!DateTimeOffset.TryParse(
+                request.CheckIn,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out DateTimeOffset checkInOffset) ||
+            !DateTimeOffset.TryParse(
+                request.CheckOut,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out DateTimeOffset checkOutOffset))
         {
             return BadRequest("Invalid date format. Use ISO 8601 format (e.g., 2024-12-31).");
         }
+
+        var checkIn = checkInOffset.UtcDateTime;
+        var checkOut = checkOutOffset.UtcDateTime;
 
         // Check if the date range is valid
         if (checkIn >= checkOut)
@@ -102,12 +117,19 @@ public class ReservationsController : ControllerBase
             CheckOut = checkOut,
             SpacesUsed = request.SpacesUsed,
             TotalPrice = (decimal)(checkOut - checkIn).TotalDays * property.PricePerNight * request.SpacesUsed,
-            Status = "Confirmed",
+            Status = "Pending",
             CreatedAt = DateTime.UtcNow
         };
         db.Reservations.Add(reservation);
         await db.SaveChangesAsync();
-        return CreatedAtRoute("GetReservation", new { id = reservation.Id }, reservation);
+
+        await emailSender.SendSuccessfulReservationEmailAsync(
+            request.GuestEmail,
+            property.Title,
+            checkIn,
+            checkOut);
+
+        return CreatedAtRoute("GetReservations", new { slug }, reservation);
     }
 
     [Authorize]

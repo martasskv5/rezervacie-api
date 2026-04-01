@@ -1,6 +1,8 @@
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.WebUtilities;
 using Rezervacie.Api.Models;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 
@@ -10,12 +12,18 @@ public class EmailSender : IEmailSender<ApplicationUser>
 {
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IConfiguration _configuration;
+    private readonly IWebHostEnvironment _environment;
     private readonly ILogger<EmailSender> _logger;
 
-    public EmailSender(IHttpClientFactory httpClientFactory, IConfiguration configuration, ILogger<EmailSender> logger)
+    public EmailSender(
+        IHttpClientFactory httpClientFactory,
+        IConfiguration configuration,
+        IWebHostEnvironment environment,
+        ILogger<EmailSender> logger)
     {
         _httpClientFactory = httpClientFactory;
         _configuration = configuration;
+        _environment = environment;
         _logger = logger;
     }
 
@@ -48,24 +56,14 @@ public class EmailSender : IEmailSender<ApplicationUser>
         _logger.LogInformation("Custom confirmation link: {Link}", customLink);
         
         var subject = "Potvrdenie registrácie";
-        
-        // HTML encode the link for safe display in email
-        // var htmlEncodedLink = System.Net.WebUtility.HtmlEncode(customLink);
-        
-        var htmlMessage = $@"
-            <html>
-            <body>
-                <h2>Vitajte v systéme rezervácií!</h2>
-                <p>Dobrý deň {email},</p>
-                <p>Ďakujeme za registráciu. Pre dokončenie registrácie kliknite na nasledujúci odkaz:</p>
-                <p><a href=""{customLink}"">Potvrdiť e-mail</a></p>
-                <p>Alebo skopírujte tento odkaz do prehliadača:</p>
-                <p>{customLink}</p>
-                <br/>
-                <p>S pozdravom,<br/>Tím rezervácií</p>
-            </body>
-            </html>
-        ";
+
+        var htmlMessage = await LoadTemplateAsync(
+            "ConfirmationEmail.html",
+            new Dictionary<string, string>
+            {
+                ["Email"] = email,
+                ["ConfirmationLink"] = customLink
+            });
 
         await SendEmailAsync(email, subject, htmlMessage);
     }
@@ -73,21 +71,13 @@ public class EmailSender : IEmailSender<ApplicationUser>
     public async Task SendPasswordResetLinkAsync(ApplicationUser user, string email, string resetLink)
     {
         var subject = "Obnovenie hesla";
-        var htmlMessage = $@"
-            <html>
-            <body>
-                <h2>Obnovenie hesla</h2>
-                <p>Dobrý deň {email},</p>
-                <p>Obdržali sme požiadavku na obnovenie hesla. Pre obnovenie hesla kliknite na nasledujúci odkaz:</p>
-                <p><a href='{resetLink}'>Obnoviť heslo</a></p>
-                <p>Alebo skopírujte tento odkaz do prehliadača:</p>
-                <p>{resetLink}</p>
-                <p>Ak ste nepožiadali o obnovenie hesla, ignorujte tento e-mail.</p>
-                <br/>
-                <p>S pozdravom,<br/>Tím rezervácií</p>
-            </body>
-            </html>
-        ";
+        var htmlMessage = await LoadTemplateAsync(
+            "PasswordResetLinkEmail.html",
+            new Dictionary<string, string>
+            {
+                ["Email"] = email,
+                ["ResetLink"] = resetLink
+            });
 
         await SendEmailAsync(email, subject, htmlMessage);
     }
@@ -99,23 +89,51 @@ public class EmailSender : IEmailSender<ApplicationUser>
         var resetLink = $"{resetBaseUrl}?email={Uri.EscapeDataString(email)}&code={Uri.EscapeDataString(resetCode)}";
 
         var subject = "Kód na obnovenie hesla";
-        var htmlMessage = $@"
-            <html>
-            <body>
-                <h2>Kód na obnovenie hesla</h2>
-                <p>Dobrý deň {email},</p>
-                <p>Pre obnovenie hesla kliknite na nasledujúci odkaz:</p>
-                <p><a href='{resetLink}'>Obnoviť heslo</a></p>
-                <p>Alebo skopírujte tento odkaz do prehliadača:</p>
-                <p>{resetLink}</p>
-                <p>Ak ste nepožiadali o obnovenie hesla, ignorujte tento e-mail.</p>
-                <br/>
-                <p>S pozdravom,<br/>Tím rezervácií</p>
-            </body>
-            </html>
-        ";
+        var htmlMessage = await LoadTemplateAsync(
+            "PasswordResetCodeEmail.html",
+            new Dictionary<string, string>
+            {
+                ["Email"] = email,
+                ["ResetLink"] = resetLink,
+                ["ResetCode"] = resetCode
+            });
 
         await SendEmailAsync(email, subject, htmlMessage);
+    }
+
+    public async Task SendSuccessfulReservationEmailAsync(string email, string propertyName, DateTime checkIn, DateTime checkOut)
+    {
+        var subject = "Úspešná rezervace";
+        var htmlMessage = await LoadTemplateAsync(
+            "SuccessfulReservationEmail.html",
+            new Dictionary<string, string>
+            {
+                ["Email"] = email,
+                ["PropertyName"] = propertyName,
+                ["CheckIn"] = checkIn.ToString("yyyy-MM-dd"),
+                ["CheckOut"] = checkOut.ToString("yyyy-MM-dd")
+            });
+
+        await SendEmailAsync(email, subject, htmlMessage);
+    }
+
+    private async Task<string> LoadTemplateAsync(string templateFileName, IReadOnlyDictionary<string, string> values)
+    {
+        var templatePath = Path.Combine(_environment.ContentRootPath, "EmailTemplates", templateFileName);
+
+        if (!File.Exists(templatePath))
+        {
+            throw new FileNotFoundException($"Email template not found: {templateFileName}", templatePath);
+        }
+
+        var template = await File.ReadAllTextAsync(templatePath);
+
+        foreach (var value in values)
+        {
+            template = template.Replace($"{{{{{value.Key}}}}}", WebUtility.HtmlEncode(value.Value));
+        }
+
+        return template;
     }
 
     private async Task SendEmailAsync(string email, string subject, string htmlMessage)
