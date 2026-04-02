@@ -1,9 +1,12 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
+using System.Security.Cryptography;
 using System.Globalization;
 using System.Security.Claims;
+using System.Text;
 using Rezervacie.Api.Data;
 using Rezervacie.Api.Models;
 using Rezervacie.Api.Services;
@@ -23,16 +26,57 @@ public class ReservationsController : ControllerBase
     private readonly ApplicationDbContext _context;
     private readonly EmailSender emailSender;
     private readonly ILogger<ReservationsController> _logger;
+    private readonly IConfiguration _configuration;
+    private const int ReservationCancellationValidityHours = 24;
 
     public ReservationsController(
         ApplicationDbContext context,
         EmailSender emailSender,
+        IConfiguration configuration,
         ILogger<ReservationsController> logger)
     {
         db = context;
         _context = context;
         this.emailSender = emailSender;
+        _configuration = configuration;
         _logger = logger;
+    }
+
+    private string BuildReservationCancellationLink(Guid reservationId, DateTime createdAtUtc)
+    {
+        var cancellationBaseUrl = _configuration["Email:ReservationCancellationBaseUrl"]
+            ?? _configuration["Email:ApiBaseUrl"]
+            ?? _configuration["Email:BaseUrl"]
+            ?? "http://localhost:7210";
+
+        var expiresAtUnix = new DateTimeOffset(createdAtUtc.AddHours(ReservationCancellationValidityHours)).ToUnixTimeSeconds();
+        var signature = ComputeCancellationSignature(reservationId, expiresAtUnix);
+
+        return $"{cancellationBaseUrl.TrimEnd('/')}/Reservations/cancel?reservationId={reservationId}&expires={expiresAtUnix}&token={Uri.EscapeDataString(signature)}";
+    }
+
+    private string ComputeCancellationSignature(Guid reservationId, long expiresAtUnix)
+    {
+        var signingSecret = _configuration["Email:ReservationCancellationSecret"]
+            ?? _configuration["JWT:Secret"]
+            ?? throw new InvalidOperationException("Missing reservation cancellation signing secret.");
+
+        var payload = $"{reservationId:N}:{expiresAtUnix}";
+        var payloadBytes = Encoding.UTF8.GetBytes(payload);
+        var secretBytes = Encoding.UTF8.GetBytes(signingSecret);
+
+        using var hmac = new HMACSHA256(secretBytes);
+        var hash = hmac.ComputeHash(payloadBytes);
+        return WebEncoders.Base64UrlEncode(hash);
+    }
+
+    private bool IsCancellationSignatureValid(Guid reservationId, long expiresAtUnix, string token)
+    {
+        var expectedSignature = ComputeCancellationSignature(reservationId, expiresAtUnix);
+        var expectedBytes = Encoding.UTF8.GetBytes(expectedSignature);
+        var providedBytes = Encoding.UTF8.GetBytes(token);
+
+        return CryptographicOperations.FixedTimeEquals(expectedBytes, providedBytes);
     }
 
     Guid? Slug2Id(string slug)
@@ -54,6 +98,7 @@ public class ReservationsController : ControllerBase
 
         var reservations = await db.Reservations
             .Where(r => r.PropertyId == Id)
+            .Where(r => r.Status != "Cancelled")
             .Where(r => r.CheckOut > DateTime.UtcNow) // Only future reservations
             .Select(r => new Get.ReservationData(
                 r.Id.ToString(),
@@ -102,6 +147,7 @@ public class ReservationsController : ControllerBase
         // Check if there are enough spaces available for the requested date range
         var overlappingReservations = await db.Reservations
             .Where(r => r.PropertyId == Id)
+            .Where(r => r.Status != "Cancelled")
             .Where(r => r.CheckIn < checkOut && r.CheckOut > checkIn)
             .ToListAsync();
         int spacesUsed = overlappingReservations.Sum(r => r.SpacesUsed);
@@ -129,13 +175,114 @@ public class ReservationsController : ControllerBase
         db.Reservations.Add(reservation);
         await db.SaveChangesAsync();
 
-        await emailSender.SendSuccessfulReservationEmailAsync(
+        var cancellationLink = BuildReservationCancellationLink(reservation.Id, reservation.CreatedAt);
+
+        await emailSender.SendReservationCreatedGuestEmailAsync(
             request.GuestEmail,
             property.Title,
             checkIn,
-            checkOut);
+            checkOut,
+            cancellationLink);
+
+        try
+        {
+            var owner = await _context.Users
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == property.OwnerId);
+
+            if (!string.IsNullOrWhiteSpace(owner?.Email))
+            {
+                await emailSender.SendReservationCreatedOwnerEmailAsync(
+                    owner.Email,
+                    property.Title,
+                    request.GuestName,
+                    request.GuestEmail,
+                    checkIn,
+                    checkOut,
+                    request.SpacesUsed,
+                    reservation.TotalPrice);
+            }
+            else
+            {
+                _logger.LogWarning("Owner email missing for property {PropertyId}. OwnerId: {OwnerId}", property.Id, property.OwnerId);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to send owner reservation created email for reservation {ReservationId}", reservation.Id);
+        }
 
         return CreatedAtRoute("GetReservations", new { slug }, reservation);
+    }
+
+    [AllowAnonymous]
+    [HttpGet("cancel", Name = "CancelReservationByLink")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> CancelReservationByLink(
+        [FromQuery] string reservationId,
+        [FromQuery] long expires,
+        [FromQuery] string token)
+    {
+        if (!Guid.TryParse(reservationId, out var parsedReservationId))
+        {
+            return BadRequest("Invalid reservation ID format.");
+        }
+
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return BadRequest("Missing cancellation token.");
+        }
+
+        if (DateTimeOffset.UtcNow.ToUnixTimeSeconds() > expires)
+        {
+            return BadRequest("Cancellation link has expired.");
+        }
+
+        if (!IsCancellationSignatureValid(parsedReservationId, expires, token))
+        {
+            return BadRequest("Invalid cancellation token.");
+        }
+
+        var reservation = await db.Reservations.FindAsync(parsedReservationId);
+        if (reservation == null)
+        {
+            return NotFound("Reservation not found.");
+        }
+
+        if (DateTime.UtcNow > reservation.CreatedAt.AddHours(ReservationCancellationValidityHours))
+        {
+            return BadRequest("Reservation can be cancelled only within 24 hours from creation.");
+        }
+
+        if (reservation.Status == "Cancelled")
+        {
+            return Content("Reservation is already cancelled.", "text/plain");
+        }
+
+        reservation.Status = "Cancelled";
+        await db.SaveChangesAsync();
+
+        try
+        {
+            var property = await db.Properties.FindAsync(reservation.PropertyId);
+            if (property != null)
+            {
+                await emailSender.SendReservationDeletedEmailAsync(
+                    reservation.GuestEmail,
+                    property.Title,
+                    reservation.CheckIn,
+                    reservation.CheckOut,
+                    "Rezervacia bola zrusena klientom cez odkaz v e-maile.");
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to send reservation cancellation confirmation email for reservation {ReservationId}", reservation.Id);
+        }
+
+        return Content("Reservation was cancelled successfully.", "text/plain");
     }
 
     [Authorize]
@@ -217,7 +364,7 @@ public class ReservationsController : ControllerBase
         try
         {
             await emailSender.SendReservationStatusChangedEmailAsync(
-                reservation.GuestName,
+                reservation.GuestEmail,
                 property.Title,
                 reservation.CheckIn,
                 reservation.CheckOut,
@@ -272,7 +419,7 @@ public class ReservationsController : ControllerBase
         try
         {
             await emailSender.SendReservationDeletedEmailAsync(
-                reservation.GuestName,
+                reservation.GuestEmail,
                 property.Title,
                 reservation.CheckIn,
                 reservation.CheckOut,

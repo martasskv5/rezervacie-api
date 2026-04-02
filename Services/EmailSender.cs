@@ -103,7 +103,17 @@ public class EmailSender : IEmailSender<ApplicationUser>
 
     public async Task SendSuccessfulReservationEmailAsync(string email, string propertyName, DateTime checkIn, DateTime checkOut)
     {
-        var subject = "Úspešná rezervace";
+        await SendReservationCreatedGuestEmailAsync(email, propertyName, checkIn, checkOut, string.Empty);
+    }
+
+    public async Task SendReservationCreatedGuestEmailAsync(
+        string email,
+        string propertyName,
+        DateTime checkIn,
+        DateTime checkOut,
+        string cancellationLink)
+    {
+        var subject = "Úspešná rezervácia";
         var htmlMessage = await LoadTemplateAsync(
             "SuccessfulReservationEmail.html",
             new Dictionary<string, string>
@@ -111,10 +121,39 @@ public class EmailSender : IEmailSender<ApplicationUser>
                 ["Email"] = email,
                 ["PropertyName"] = propertyName,
                 ["CheckIn"] = checkIn.ToString("yyyy-MM-dd"),
-                ["CheckOut"] = checkOut.ToString("yyyy-MM-dd")
+                ["CheckOut"] = checkOut.ToString("yyyy-MM-dd"),
+                ["CancellationLink"] = cancellationLink
             });
 
         await SendEmailAsync(email, subject, htmlMessage);
+    }
+
+    public async Task SendReservationCreatedOwnerEmailAsync(
+        string ownerEmail,
+        string propertyName,
+        string guestName,
+        string guestEmail,
+        DateTime checkIn,
+        DateTime checkOut,
+        int spacesUsed,
+        decimal totalPrice)
+    {
+        var subject = "Nová rezervácia na nehnuteľnosti";
+        var htmlMessage = await LoadTemplateAsync(
+            "OwnerReservationCreatedEmail.html",
+            new Dictionary<string, string>
+            {
+                ["Email"] = ownerEmail,
+                ["PropertyName"] = propertyName,
+                ["GuestName"] = guestName,
+                ["GuestEmail"] = guestEmail,
+                ["CheckIn"] = checkIn.ToString("yyyy-MM-dd"),
+                ["CheckOut"] = checkOut.ToString("yyyy-MM-dd"),
+                ["SpacesUsed"] = spacesUsed.ToString(),
+                ["TotalPrice"] = totalPrice.ToString("0.00")
+            });
+
+        await SendEmailAsync(ownerEmail, subject, htmlMessage);
     }
 
     public async Task SendReservationStatusChangedEmailAsync(
