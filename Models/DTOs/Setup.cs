@@ -5,6 +5,7 @@ namespace Rezervacie.Api.Models.DTOs.Setup
         string Description,
         decimal PricePerNight,
         int MaxGuests,
+        int MinGuests,
         string City,
         string Address,
         double Latitude,

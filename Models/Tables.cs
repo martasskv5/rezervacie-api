@@ -26,6 +26,7 @@ public class Properties
     public string Description { get; set; }
     public decimal PricePerNight { get; set; }
     public int MaxGuests { get; set; }
+    public int MinGuests { get; set; }
     public string City { get; set; }
     public string Address { get; set; }
     public double Latitude { get; set; }

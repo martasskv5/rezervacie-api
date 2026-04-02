@@ -265,6 +265,7 @@ public class DataController : ControllerBase
             || string.IsNullOrEmpty(property.Description)
             || property.PricePerNight <= 0
             || property.MaxGuests <= 0
+            || property.MinGuests <= 0
             || string.IsNullOrEmpty(property.City)
             || string.IsNullOrEmpty(property.Address)
             || string.IsNullOrEmpty(property.Slug))
@@ -452,6 +453,7 @@ public class DataController : ControllerBase
                 Description = propertyData.Description,
                 PricePerNight = propertyData.PricePerNight,
                 MaxGuests = propertyData.MaxGuests,
+                MinGuests = propertyData.MinGuests,
                 City = propertyData.City,
                 Address = propertyData.Address,
                 Latitude = latitude,
@@ -658,6 +660,11 @@ public class DataController : ControllerBase
             if (patch.MaxGuests.HasValue)
             {
                 property.MaxGuests = patch.MaxGuests.Value;
+            }
+
+            if (patch.MinGuests.HasValue)
+            {
+                property.MinGuests = patch.MinGuests.Value;
             }
 
             if (patch.City is not null)
