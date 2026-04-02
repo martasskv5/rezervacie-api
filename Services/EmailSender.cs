@@ -117,6 +117,50 @@ public class EmailSender : IEmailSender<ApplicationUser>
         await SendEmailAsync(email, subject, htmlMessage);
     }
 
+    public async Task SendReservationStatusChangedEmailAsync(
+        string email,
+        string propertyName,
+        DateTime checkIn,
+        DateTime checkOut,
+        string status)
+    {
+        var subject = "Aktualizacia stavu rezervacie";
+        var htmlMessage = await LoadTemplateAsync(
+            "ReservationStatusChangedEmail.html",
+            new Dictionary<string, string>
+            {
+                ["Email"] = email,
+                ["PropertyName"] = propertyName,
+                ["CheckIn"] = checkIn.ToString("yyyy-MM-dd"),
+                ["CheckOut"] = checkOut.ToString("yyyy-MM-dd"),
+                ["Status"] = status
+            });
+
+        await SendEmailAsync(email, subject, htmlMessage);
+    }
+
+    public async Task SendReservationDeletedEmailAsync(
+        string email,
+        string propertyName,
+        DateTime checkIn,
+        DateTime checkOut,
+        string message)
+    {
+        var subject = "Rezervacia bola zrusena";
+        var htmlMessage = await LoadTemplateAsync(
+            "ReservationDeletedEmail.html",
+            new Dictionary<string, string>
+            {
+                ["Email"] = email,
+                ["PropertyName"] = propertyName,
+                ["CheckIn"] = checkIn.ToString("yyyy-MM-dd"),
+                ["CheckOut"] = checkOut.ToString("yyyy-MM-dd"),
+                ["Message"] = message
+            });
+
+        await SendEmailAsync(email, subject, htmlMessage);
+    }
+
     private async Task<string> LoadTemplateAsync(string templateFileName, IReadOnlyDictionary<string, string> values)
     {
         var templatePath = Path.Combine(_environment.ContentRootPath, "EmailTemplates", templateFileName);
