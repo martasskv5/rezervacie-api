@@ -34,3 +34,8 @@ public sealed record PatchMyImagesFormRequest
     public string? Patch { get; init; }
     public IFormFile[]? Images { get; init; }
 }
+
+public sealed record UpdateReservationStatusRequest
+{
+    public string? Status { get; init; }
+}

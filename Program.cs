@@ -84,7 +84,8 @@ builder.Services.Configure<IdentityOptions>(options =>
 
 // Email sender service
 builder.Services.AddHttpClient();
-builder.Services.AddSingleton<IEmailSender<ApplicationUser>, EmailSender>();
+builder.Services.AddSingleton<EmailSender>();
+builder.Services.AddSingleton<IEmailSender<ApplicationUser>>(sp => sp.GetRequiredService<EmailSender>());
 builder.Services.AddSingleton<TwoFactorAuthenticationService>();
 
 // builder.Services.AddIdentityCore<ApplicationUser>()
