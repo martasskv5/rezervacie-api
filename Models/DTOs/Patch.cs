@@ -6,6 +6,7 @@ public sealed record PatchMyPropertyRequest
     public string? Description { get; init; }
     public decimal? PricePerNight { get; init; }
     public int? MaxGuests { get; init; }
+    public int? MinGuests { get; init; }
     public string? City { get; init; }
     public string? Address { get; init; }
     public double? Latitude { get; init; }
