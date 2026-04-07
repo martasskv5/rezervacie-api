@@ -1,0 +1,81 @@
+trigger:
+  - develop
+
+pool:
+  name: ubuntu-server-24
+
+variables:
+  buildConfiguration: Release
+  dotnetVersion: 10.x
+  registryHost: localhost:5001
+  imageRepository: rezervacie-api
+  imageTag: $(Build.BuildId)
+  portainerWebhookUrl: ''
+
+stages:
+  - stage: BuildAndPush
+    displayName: Build, Test, Push Image
+    jobs:
+      - job: BuildTestPush
+        displayName: Build and Push API image
+        steps:
+          - task: UseDotNet@2
+            displayName: Install .NET 10
+            inputs:
+              version: $(dotnetVersion)
+              packageType: sdk
+
+          - task: DotNetCoreCLI@2
+            displayName: Restore NuGet packages
+            inputs:
+              command: restore
+              projects: '**/*.csproj'
+
+          - task: DotNetCoreCLI@2
+            displayName: Build project
+            inputs:
+              command: build
+              projects: rezervacie-api.csproj
+              arguments: --configuration $(buildConfiguration) --no-restore
+
+          - task: DotNetCoreCLI@2
+            displayName: Run tests
+            inputs:
+              command: test
+              projects: '**/*Tests.csproj'
+              arguments: --configuration $(buildConfiguration) --no-build --logger trx --collect:"XPlat Code Coverage"
+            continueOnError: true
+
+          - task: PublishTestResults@2
+            displayName: Publish test results
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: VSTest
+              testResultsFiles: '**/*.trx'
+              mergeTestResults: true
+              failTaskOnFailedTests: false
+
+          - script: |
+              set -euo pipefail
+              docker build -f Dockerfile -t $(registryHost)/$(imageRepository):$(imageTag) -t $(registryHost)/$(imageRepository):dev-latest .
+              docker push $(registryHost)/$(imageRepository):$(imageTag)
+              docker push $(registryHost)/$(imageRepository):dev-latest
+            displayName: Build and push API image to local registry
+
+  - stage: Deploy
+    displayName: Trigger Portainer Redeploy
+    dependsOn: BuildAndPush
+    condition: succeeded()
+    jobs:
+      - job: TriggerPortainer
+        displayName: Trigger Portainer stack webhook
+        steps:
+          - script: |
+              set -euo pipefail
+              if [ -z "$(portainerWebhookUrl)" ]; then
+                echo "Portainer webhook is not set. Skipping automatic redeploy."
+                exit 0
+              fi
+              curl -fsS -X POST "$(portainerWebhookUrl)"
+              echo "Portainer redeploy triggered."
+            displayName: Trigger Portainer webhook

@@ -1,0 +1,97 @@
+trigger:
+  - develop
+
+pool:
+  name: ubuntu-server-24
+
+variables:
+  buildConfiguration: Release
+  dotnetVersion: 10.x
+  dockerRegistryServiceConnection: rezervacie-acr-service-connection
+  acrLoginServer: myregistry.azurecr.io
+  imageRepository: rezervacie-api
+  imageTag: $(Build.BuildId)
+  composeFilePath: /opt/rezervacie/docker/docker-compose.yml
+  serviceName: api
+
+stages:
+  - stage: BuildAndPush
+    displayName: Build, Test, Push Image
+    jobs:
+      - job: BuildTestPush
+        displayName: Build and Push API image
+        steps:
+          - task: UseDotNet@2
+            displayName: Install .NET 10
+            inputs:
+              version: $(dotnetVersion)
+              packageType: sdk
+
+          - task: DotNetCoreCLI@2
+            displayName: Restore NuGet packages
+            inputs:
+              command: restore
+              projects: '**/*.csproj'
+
+          - task: DotNetCoreCLI@2
+            displayName: Build project
+            inputs:
+              command: build
+              projects: rezervacie-api.csproj
+              arguments: --configuration $(buildConfiguration) --no-restore
+
+          - task: DotNetCoreCLI@2
+            displayName: Run tests
+            inputs:
+              command: test
+              projects: '**/*Tests.csproj'
+              arguments: --configuration $(buildConfiguration) --no-build --logger trx --collect:"XPlat Code Coverage"
+            continueOnError: true
+
+          - task: PublishTestResults@2
+            displayName: Publish test results
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: VSTest
+              testResultsFiles: '**/*.trx'
+              mergeTestResults: true
+              failTaskOnFailedTests: false
+
+          - task: Docker@2
+            displayName: Build and push API image
+            inputs:
+              command: buildAndPush
+              containerRegistry: $(dockerRegistryServiceConnection)
+              repository: $(imageRepository)
+              dockerfile: Dockerfile
+              buildContext: .
+              tags: |
+                $(imageTag)
+                dev-latest
+
+  - stage: Deploy
+    displayName: Deploy API container
+    dependsOn: BuildAndPush
+    condition: succeeded()
+    jobs:
+      - job: DeployToDev
+        displayName: Update API service in Docker Compose
+        steps:
+          - task: Docker@2
+            displayName: Login to ACR
+            inputs:
+              command: login
+              containerRegistry: $(dockerRegistryServiceConnection)
+
+          - script: |
+              set -euo pipefail
+              export API_IMAGE="$(acrLoginServer)/$(imageRepository):dev-latest"
+              docker compose -f "$(composeFilePath)" pull "$(serviceName)"
+              docker compose -f "$(composeFilePath)" up -d --no-deps "$(serviceName)"
+              docker image prune -f
+            displayName: Pull and restart API service
+
+          - script: |
+              set -euo pipefail
+              docker compose -f "$(composeFilePath)" ps
+            displayName: Verify compose services
