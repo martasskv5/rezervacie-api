@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Email Template Viewer</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            display: grid;
+            grid-template-columns: 280px 1fr;
+            gap: 20px;
+            height: calc(100vh - 40px);
+        }
+
+        .sidebar {
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.1);
+            padding: 20px;
+            overflow-y: auto;
+        }
+
+        .sidebar-title {
+            font-size: 18px;
+            font-weight: 600;
+            margin-bottom: 20px;
+            color: #1f2937;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .sidebar-title::before {
+            content: '📧';
+            font-size: 20px;
+        }
+
+        .template-list {
+            list-style: none;
+        }
+
+        .template-item {
+            padding: 12px 16px;
+            margin-bottom: 8px;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            background: #f3f4f6;
+            color: #374151;
+            font-size: 14px;
+            border: 2px solid transparent;
+        }
+
+        .template-item:hover {
+            background: #e5e7eb;
+            transform: translateX(4px);
+        }
+
+        .template-item.active {
+            background: #667eea;
+            color: white;
+            border-color: #5568d3;
+            font-weight: 500;
+        }
+
+        .main-content {
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+
+        .toolbar {
+            background: white;
+            border-radius: 12px;
+            padding: 16px 20px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.1);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .toolbar-title {
+            font-size: 20px;
+            font-weight: 600;
+            color: #1f2937;
+        }
+
+        .toolbar-actions {
+            display: flex;
+            gap: 12px;
+            align-items: center;
+        }
+
+        button {
+            padding: 10px 16px;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 500;
+            transition: all 0.2s ease;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .btn-primary {
+            background: #667eea;
+            color: white;
+        }
+
+        .btn-primary:hover {
+            background: #5568d3;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(102, 126, 234, 0.4);
+        }
+
+        .btn-secondary {
+            background: #e5e7eb;
+            color: #374151;
+        }
+
+        .btn-secondary:hover {
+            background: #d1d5db;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 40px;
+            color: white;
+            font-size: 16px;
+        }
+
+        .spinner {
+            width: 40px;
+            height: 40px;
+            border: 4px solid rgba(255, 255, 255, 0.3);
+            border-top-color: white;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 16px;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .preview-container {
+            background: white;
+            border-radius: 12px;
+            overflow: hidden;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.1);
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .preview-header {
+            background: #f9fafb;
+            border-bottom: 1px solid #e5e7eb;
+            padding: 16px 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .preview-info {
+            font-size: 14px;
+            color: #6b7280;
+        }
+
+        .preview-frame {
+            flex: 1;
+            overflow: auto;
+            background: #f3f5f7;
+            padding: 20px;
+        }
+
+        iframe {
+            width: 100%;
+            height: 100%;
+            border: none;
+            background: white;
+            border-radius: 8px;
+        }
+
+        .empty-state {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100%;
+            color: #9ca3af;
+            text-align: center;
+        }
+
+        .empty-state-icon {
+            font-size: 48px;
+            margin-bottom: 16px;
+            opacity: 0.5;
+        }
+
+        .device-selector {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+        }
+
+        .device-btn {
+            padding: 8px 12px;
+            background: #f3f4f6;
+            color: #374151;
+            border: 2px solid transparent;
+            border-radius: 6px;
+        }
+
+        .device-btn.active {
+            background: #667eea;
+            color: white;
+            border-color: #5568d3;
+        }
+
+        .code-toggle {
+            position: relative;
+        }
+
+        .code-toggle label {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            cursor: pointer;
+            color: #374151;
+            font-size: 14px;
+        }
+
+        input[type="checkbox"] {
+            cursor: pointer;
+        }
+
+        .source-view {
+            display: none;
+            padding: 20px;
+            background: #1f2937;
+            color: #e5e7eb;
+            font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+            font-size: 13px;
+            overflow: auto;
+            border-radius: 8px;
+            max-height: 600px;
+        }
+
+        .source-view.active {
+            display: block;
+        }
+
+        .source-view pre {
+            margin: 0;
+            white-space: pre-wrap;
+            word-break: break-all;
+        }
+
+        @media (max-width: 1024px) {
+            .container {
+                grid-template-columns: 1fr;
+                height: auto;
+            }
+
+            .sidebar {
+                display: grid;
+                grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+                gap: 8px;
+                padding: 16px;
+                min-height: auto;
+            }
+
+            .template-list {
+                display: contents;
+            }
+
+            .template-item {
+                margin-bottom: 0;
+            }
+        }
+
+        .status-badge {
+            display: inline-block;
+            padding: 4px 12px;
+            background: #dbeafe;
+            color: #1e40af;
+            border-radius: 12px;
+            font-size: 12px;
+            font-weight: 500;
+        }
+
+        .error-message {
+            color: #dc2626;
+            padding: 12px 16px;
+            background: #fee2e2;
+            border-radius: 8px;
+            margin-bottom: 12px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- Sidebar -->
+        <aside class="sidebar">
+            <div class="sidebar-title">Templates</div>
+            <ul class="template-list" id="templateList">
+                <li class="template-item" style="padding: 20px 16px; text-align: center; color: #9ca3af;">
+                    <div class="spinner" style="width: 24px; height: 24px; margin: 0 auto 8px;"></div>
+                    Loading templates...
+                </li>
+            </ul>
+        </aside>
+
+        <!-- Main Content -->
+        <div class="main-content">
+            <!-- Toolbar -->
+            <div class="toolbar">
+                <div class="toolbar-title" id="templateName">Email Template Viewer</div>
+                <div class="toolbar-actions">
+                    <div class="device-selector">
+                        <span style="font-size: 12px; color: #6b7280; margin-right: 4px;">Preview:</span>
+                        <button class="device-btn active" data-width="100%" data-label="Desktop">🖥️</button>
+                        <button class="device-btn" data-width="480px" data-label="Mobile">📱</button>
+                        <button class="device-btn" data-width="768px" data-label="Tablet">📱</button>
+                    </div>
+                    <div class="code-toggle">
+                        <label>
+                            <input type="checkbox" id="sourceToggle">
+                            <span>View Source</span>
+                        </label>
+                    </div>
+                    <button class="btn-secondary" id="copyBtn">📋 Copy HTML</button>
+                    <button class="btn-primary" id="downloadBtn">⬇️ Download</button>
+                </div>
+            </div>
+
+            <!-- Preview Container -->
+            <div class="preview-container">
+                <div class="preview-frame" id="previewFrame">
+                    <div class="empty-state">
+                        <div class="empty-state-icon">📧</div>
+                        <p>Select a template from the sidebar to preview</p>
+                    </div>
+                </div>
+                <div class="source-view" id="sourceView">
+                    <pre id="sourceCode"></pre>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = 'http://localhost:3001';
+        let templates = [];
+        let currentTemplate = null;
+        let currentDevice = '100%';
+
+        // Load templates on page start
+        async function loadTemplates() {
+            try {
+                const response = await fetch(`${API_BASE}/api/templates`);
+                if (!response.ok) throw new Error('Failed to load templates');
+                
+                templates = await response.json();
+                renderTemplateList();
+                
+                if (templates.length > 0) {
+                    loadTemplate(templates[0].name);
+                }
+            } catch (error) {
+                document.getElementById('templateList').innerHTML = `
+                    <div class="error-message">
+                        ❌ Failed to load templates. Make sure the server is running on port 3001
+                    </div>
+                `;
+                console.error('Error loading templates:', error);
+            }
+        }
+
+        // Render template list
+        function renderTemplateList() {
+            const list = document.getElementById('templateList');
+            list.innerHTML = templates.map(template => `
+                <li class="template-item" onclick="loadTemplate('${template.name}')">
+                    ${template.displayName}
+                </li>
+            `).join('');
+        }
+
+        // Load specific template
+        async function loadTemplate(name) {
+            try {
+                const response = await fetch(`${API_BASE}/api/templates/${name}`);
+                if (!response.ok) throw new Error('Template not found');
+                
+                const data = await response.json();
+                currentTemplate = data;
+
+                // Update active state
+                document.querySelectorAll('.template-item').forEach(item => {
+                    item.classList.toggle('active', item.textContent.includes(
+                        templates.find(t => t.name === name)?.displayName || ''
+                    ));
+                });
+
+                // Update toolbar
+                const displayName = templates.find(t => t.name === name)?.displayName || name;
+                document.getElementById('templateName').textContent = displayName;
+
+                // Display preview
+                displayTemplate();
+            } catch (error) {
+                console.error('Error loading template:', error);
+            }
+        }
+
+        // Display template
+        function displayTemplate() {
+            if (!currentTemplate) return;
+
+            const previewFrame = document.getElementById('previewFrame');
+            previewFrame.innerHTML = `
+                <div class="preview-header">
+                    <span class="preview-info">Preview (Width: ${currentDevice})</span>
+                </div>
+                <div class="preview-frame" style="padding: 20px;">
+                    <iframe style="width: ${currentDevice}; height: auto; min-height: 1200px; margin: 0 auto; display: block;"></iframe>
+                </div>
+            `;
+
+            const iframe = previewFrame.querySelector('iframe');
+            iframe.srcdoc = currentTemplate.content;
+
+            // Update source code view
+            document.getElementById('sourceCode').textContent = currentTemplate.content;
+        }
+
+        // Device selector
+        document.querySelectorAll('.device-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                document.querySelectorAll('.device-btn').forEach(b => b.classList.remove('active'));
+                e.target.classList.add('active');
+                currentDevice = e.target.dataset.width;
+                displayTemplate();
+            });
+        });
+
+        // Source code toggle
+        document.getElementById('sourceToggle').addEventListener('change', (e) => {
+            const previewFrame = document.getElementById('previewFrame');
+            const sourceView = document.getElementById('sourceView');
+            
+            if (e.target.checked) {
+                previewFrame.style.display = 'none';
+                sourceView.classList.add('active');
+            } else {
+                previewFrame.style.display = 'flex';
+                sourceView.classList.remove('active');
+            }
+        });
+
+        // Copy button
+        document.getElementById('copyBtn').addEventListener('click', () => {
+            if (!currentTemplate) return;
+            
+            navigator.clipboard.writeText(currentTemplate.content).then(() => {
+                const btn = document.getElementById('copyBtn');
+                const originalText = btn.textContent;
+                btn.textContent = '✅ Copied!';
+                btn.style.background = '#10b981';
+                btn.style.color = 'white';
+                
+                setTimeout(() => {
+                    btn.textContent = originalText;
+                    btn.style.background = '';
+                    btn.style.color = '';
+                }, 2000);
+            });
+        });
+
+        // Download button
+        document.getElementById('downloadBtn').addEventListener('click', () => {
+            if (!currentTemplate) return;
+            
+            const element = document.createElement('a');
+            element.setAttribute('href', 'data:text/html;charset=utf-8,' + encodeURIComponent(currentTemplate.content));
+            element.setAttribute('download', currentTemplate.name);
+            element.style.display = 'none';
+            document.body.appendChild(element);
+            element.click();
+            document.body.removeChild(element);
+        });
+
+        // Initialize
+        loadTemplates();
+    </script>
+</body>
+</html>
