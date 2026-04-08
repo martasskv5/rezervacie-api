@@ -40,3 +40,8 @@ public sealed record UpdateReservationStatusRequest
 {
     public string? Status { get; init; }
 }
+
+public record UpdateBlockedDatesRequest(
+    string CheckIn,
+    string CheckOut
+);
