@@ -7,3 +7,8 @@ public record CreateReservationRequest(
     string CheckOut,
     int SpacesUsed
 );
+
+public record BlockDatesRequest(
+    string CheckIn,
+    string CheckOut
+);

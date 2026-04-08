@@ -66,3 +66,9 @@ public record AllReservations(
     DateTime CreatedAt,
     int SpacesUsed
 );
+
+public record BlockData(
+    string Id,
+    DateTime CheckIn,
+    DateTime CheckOut
+);

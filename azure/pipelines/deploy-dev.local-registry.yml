@@ -10,7 +10,7 @@ variables:
   registryHost: localhost:5001
   imageRepository: rezervacie-api
   imageTag: $(Build.BuildId)
-  portainerWebhookUrl: ''
+  portainerWebhookUrl: 'https://ubuntu-server-24:9443/api/stacks/webhooks/db72473f-5593-4ab1-9de4-4950575d6941'
 
 stages:
   - stage: BuildAndPush

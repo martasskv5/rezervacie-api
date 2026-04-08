@@ -438,4 +438,217 @@ public class ReservationsController : ControllerBase
 
         return NoContent();
     }
+
+    [Authorize]
+    [HttpGet("block", Name = "GetBlockedDates")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(Get.BlockData))]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<Get.BlockData>> GetBlockedDates()
+    {
+        var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(ownerId))
+        {
+            return Unauthorized("User ID claim is missing.");
+        }
+
+        var property = _context.Properties.FirstOrDefault(p => p.OwnerId == ownerId);
+        if (property == null)
+        {
+            return NotFound("You do not have a property yet.");
+        }
+
+        var blockedDates = await db.Reservations
+            .Where(r => r.PropertyId == property.Id && r.Status == "Blocked")
+            .Select(r => new Get.BlockData(
+                r.Id.ToString(),
+                r.CheckIn,
+                r.CheckOut
+            ))
+            .ToListAsync();
+
+        return Ok(blockedDates);
+    }
+
+    [Authorize]
+    [HttpPost("block", Name = "BlockDates")]
+    [ProducesResponseType(StatusCodes.Status201Created, Type = typeof(Tables.Reservations))]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> BlockDates([FromBody] Post.BlockDatesRequest request)
+    {
+        var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(ownerId))
+        {
+            return Unauthorized("User ID claim is missing.");
+        }
+
+        var property = await db.Properties.FirstOrDefaultAsync(p => p.OwnerId == ownerId);
+        if (property == null)
+        {
+            return NotFound("Property not found or you do not have permission to block dates for this property.");
+        }
+
+        if (!DateTimeOffset.TryParse(
+                request.CheckIn,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out DateTimeOffset checkInOffset) ||
+            !DateTimeOffset.TryParse(
+                request.CheckOut,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out DateTimeOffset checkOutOffset))
+        {
+            return BadRequest("Invalid date format. Use ISO 8601 format (e.g., 2024-12-31).");
+        }
+
+        var checkIn = checkInOffset.UtcDateTime;
+        var checkOut = checkOutOffset.UtcDateTime;
+
+        if (checkIn >= checkOut)
+        {
+            return BadRequest("Check-in date must be before check-out date.");
+        }
+
+        var overlappingReservations = await db.Reservations
+            .Where(r => r.PropertyId == property.Id)
+            .Where(r => r.Status != "Cancelled")
+            .Where(r => r.CheckIn < checkOut && r.CheckOut > checkIn)
+            .ToListAsync();
+
+        if (overlappingReservations.Any())
+        {
+            return BadRequest("Cannot block dates that overlap with existing reservations.");
+        }
+
+        var blockReservation = new Tables.Reservations
+        {
+            Id = Guid.NewGuid(),
+            PropertyId = property.Id,
+            GuestName = "Blocked Dates",
+            GuestEmail = "block@rezervacie.local",
+            CheckIn = checkIn,
+            CheckOut = checkOut,
+            SpacesUsed = property.MaxGuests,
+            TotalPrice = 0m,
+            Status = "Blocked",
+            CreatedAt = DateTime.UtcNow
+        };
+
+        db.Reservations.Add(blockReservation);
+        await db.SaveChangesAsync();
+
+        return CreatedAtRoute("GetMyReservations", null, blockReservation);
+    }
+
+    [Authorize]
+    [HttpDelete("block/{id}", Name = "UnblockDates")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> UnblockDates(string id)
+    {
+        if (!Guid.TryParse(id, out Guid blockId))
+        {
+            return BadRequest("Invalid block ID format.");
+        }
+
+        var blockReservation = await db.Reservations.FindAsync(blockId);
+        if (blockReservation == null || blockReservation.Status != "Blocked")
+        {
+            return NotFound("Blocked reservation not found.");
+        }
+
+        var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(ownerId))
+        {
+            return Unauthorized("User ID claim is missing.");
+        }
+
+        var property = await db.Properties.FindAsync(blockReservation.PropertyId);
+        if (property == null || property.OwnerId != ownerId)
+        {
+            return Unauthorized("You are not authorized to unblock these dates.");
+        }
+
+        db.Reservations.Remove(blockReservation);
+        await db.SaveChangesAsync();
+
+        return NoContent();
+    }
+
+    [Authorize]
+    [HttpPatch("block/{id}", Name = "UpdateBlockedDates")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> UpdateBlockedDates(string id, [FromBody] Patch.UpdateBlockedDatesRequest request)
+    {
+        if (!Guid.TryParse(id, out Guid blockId))
+        {
+            return BadRequest("Invalid block ID format.");
+        }
+
+        var blockReservation = await db.Reservations.FindAsync(blockId);
+        if (blockReservation == null || blockReservation.Status != "Blocked")
+        {
+            return NotFound("Blocked reservation not found.");
+        }
+
+        var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(ownerId))
+        {
+            return Unauthorized("User ID claim is missing.");
+        }
+
+        var property = await db.Properties.FindAsync(blockReservation.PropertyId);
+        if (property == null || property.OwnerId != ownerId)
+        {
+            return Unauthorized("You are not authorized to update these blocked dates.");
+        }
+
+        if (!DateTimeOffset.TryParse(
+                request.CheckIn,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out DateTimeOffset checkInOffset) ||
+            !DateTimeOffset.TryParse(
+                request.CheckOut,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out DateTimeOffset checkOutOffset))
+        {
+            return BadRequest("Invalid date format. Use ISO 8601 format (e.g., 2024-12-31).");
+        }
+
+        var checkIn = checkInOffset.UtcDateTime;
+        var checkOut = checkOutOffset.UtcDateTime;
+
+        if (checkIn >= checkOut)
+        {
+            return BadRequest("Check-in date must be before check-out date.");
+        }
+
+        var overlappingReservations = await db.Reservations
+            .Where(r => r.PropertyId == property.Id)
+            .Where(r => r.Status != "Cancelled")
+            .Where(r => r.Id != blockId) // Exclude the current block
+            .Where(r => r.CheckIn < checkOut && r.CheckOut > checkIn)
+            .ToListAsync();
+
+        if (overlappingReservations.Any())
+        {
+            return BadRequest("Cannot update to dates that overlap with existing reservations.");
+        }
+
+        blockReservation.CheckIn = checkIn;
+        blockReservation.CheckOut = checkOut;
+        await db.SaveChangesAsync();
+
+        return Ok(blockReservation);
+    }
 }
