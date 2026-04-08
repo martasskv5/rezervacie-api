@@ -306,6 +306,7 @@ public class ReservationsController : ControllerBase
 
         var reservations = await db.Reservations
             .Where(r => r.PropertyId == property.Id)
+            .Where(r => r.Status != "Blocked")
             .Select(r => new Get.AllReservations(
                 r.Id.ToString(),
                 r.PropertyId.ToString(),
