@@ -5,62 +5,94 @@ pool:
   name: ubuntu-server-24
 
 variables:
-  buildConfiguration: Release
-  dotnetVersion: 10.x
   registryHost: localhost:5001
-  imageRepository: rezervacie-api
-  imageTag: $(Build.BuildId)
+  imageRepository: rezervacie-portal
+  imageRetentionCount: 2
   portainerWebhookUrl: 'https://ubuntu-server-24:9443/api/stacks/webhooks/db72473f-5593-4ab1-9de4-4950575d6941'
+  npm_config_cache: $(Pipeline.Workspace)/.npm
 
 stages:
   - stage: BuildAndPush
-    displayName: Build, Test, Push Image
+    displayName: Build and push Portal image
     jobs:
-      - job: BuildTestPush
-        displayName: Build and Push API image
+      - job: BuildPortalImage
+        displayName: Build Angular and push image
         steps:
-          - task: UseDotNet@2
-            displayName: Install .NET 10
+          - task: NodeTool@0
             inputs:
-              version: $(dotnetVersion)
-              packageType: sdk
+              versionSource: spec
+              versionSpec: 24.x
+              checkLatest: true
+            displayName: Install Node.js
 
-          - task: DotNetCoreCLI@2
-            displayName: Restore NuGet packages
-            inputs:
-              command: restore
-              projects: '**/*.csproj'
+          - script: |
+              corepack enable
+              corepack prepare pnpm@10.30.1 --activate
+              pnpm --version
+              echo "##vso[task.setvariable variable=PNPM_STORE_PATH]$(pnpm store path --silent)"
+            displayName: Install pnpm (Corepack)
 
-          - task: DotNetCoreCLI@2
-            displayName: Build project
+          - task: Cache@2
             inputs:
-              command: build
-              projects: rezervacie-api.csproj
-              arguments: --configuration $(buildConfiguration) --no-restore
+              key: 'pnpm | "$(Agent.OS)" | pnpm-lock.yaml'
+              restoreKeys: |
+                pnpm | "$(Agent.OS)"
+              path: $(PNPM_STORE_PATH)
+            displayName: Cache pnpm store
 
-          - task: DotNetCoreCLI@2
-            displayName: Run tests
+          - task: npmAuthenticate@0
             inputs:
-              command: test
-              projects: '**/*Tests.csproj'
-              arguments: --configuration $(buildConfiguration) --no-build --logger trx --collect:"XPlat Code Coverage"
-            continueOnError: true
+              workingFile: .npmrc
+            displayName: Authenticate with Azure Artifacts
 
-          - task: PublishTestResults@2
-            displayName: Publish test results
-            condition: succeededOrFailed()
-            inputs:
-              testResultsFormat: VSTest
-              testResultsFiles: '**/*.trx'
-              mergeTestResults: true
-              failTaskOnFailedTests: false
+          - script: |
+              pnpm install --no-frozen-lockfile
+              pnpm run build
+            displayName: Build portal app
 
           - script: |
               set -euo pipefail
-              docker build -f Dockerfile -t $(registryHost)/$(imageRepository):$(imageTag) -t $(registryHost)/$(imageRepository):dev-latest .
-              docker push $(registryHost)/$(imageRepository):$(imageTag)
+
+              IMAGE_TAG="$(node -p 'require("./package.json").version')"
+              if [ -z "$IMAGE_TAG" ]; then
+                echo "##vso[task.logissue type=error]Could not read version from package.json."
+                exit 1
+              fi
+              echo "Resolved image tag from package.json: $IMAGE_TAG"
+              echo "##vso[task.setvariable variable=imageTag]$IMAGE_TAG"
+
+              TAG_CHECK_URL="http://$(registryHost)/v2/$(imageRepository)/manifests/${IMAGE_TAG}"
+              if curl -fsSI -H "Accept: application/vnd.docker.distribution.manifest.v2+json" "$TAG_CHECK_URL" >/dev/null; then
+                echo "##vso[task.logissue type=warning]Docker tag already exists in registry: $(registryHost)/$(imageRepository):${IMAGE_TAG}. Stopping pipeline."
+                exit 1
+              fi
+
+              docker build -f Dockerfile -t $(registryHost)/$(imageRepository):${IMAGE_TAG} -t $(registryHost)/$(imageRepository):dev-latest .
+              docker push $(registryHost)/$(imageRepository):${IMAGE_TAG}
               docker push $(registryHost)/$(imageRepository):dev-latest
-            displayName: Build and push API image to local registry
+
+              echo "Pruning old semver tags from $(imageRepository); keeping $(imageRetentionCount)."
+              TAGS_JSON="$(curl -fsS "http://$(registryHost)/v2/$(imageRepository)/tags/list" || true)"
+              VERSION_TAGS="$(node -e 'let data=""; process.stdin.on("data", d => data += d); process.stdin.on("end", () => { try { const tags = (JSON.parse(data || "{}").tags || []); const semver = /^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$/; tags.filter(t => semver.test(t)).forEach(t => console.log(t)); } catch {} });' <<< "$TAGS_JSON")"
+
+              TOTAL_TAGS="$(printf '%s\n' "$VERSION_TAGS" | sed '/^$/d' | wc -l | tr -d ' ')"
+              if [ "$TOTAL_TAGS" -le "$(imageRetentionCount)" ]; then
+                echo "No old semver tags to prune."
+                exit 0
+              fi
+
+              DELETE_COUNT=$((TOTAL_TAGS - $(imageRetentionCount)))
+              printf '%s\n' "$VERSION_TAGS" | sed '/^$/d' | sort -V | head -n "$DELETE_COUNT" | while IFS= read -r OLD_TAG; do
+                [ -z "$OLD_TAG" ] && continue
+                DIGEST="$(curl -fsSI -H "Accept: application/vnd.docker.distribution.manifest.v2+json" "http://$(registryHost)/v2/$(imageRepository)/manifests/${OLD_TAG}" | awk -F': ' '/Docker-Content-Digest/ {print $2}' | tr -d '\r')"
+                if [ -z "$DIGEST" ]; then
+                  echo "##vso[task.logissue type=warning]Could not resolve digest for tag ${OLD_TAG}; skipping delete."
+                  continue
+                fi
+                curl -fsS -X DELETE "http://$(registryHost)/v2/$(imageRepository)/manifests/${DIGEST}" >/dev/null
+                echo "Deleted old tag ${OLD_TAG} (${DIGEST})"
+              done
+            displayName: Build and push portal image to local registry
 
   - stage: Deploy
     displayName: Trigger Portainer Redeploy
@@ -76,6 +108,6 @@ stages:
                 echo "Portainer webhook is not set. Skipping automatic redeploy."
                 exit 0
               fi
-              curl -fsS -X POST "$(portainerWebhookUrl)"
+              curl --retry 3 --retry-delay 2 --retry-connrefused -fsS -X POST "$(portainerWebhookUrl)"
               echo "Portainer redeploy triggered."
             displayName: Trigger Portainer webhook
