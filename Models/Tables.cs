@@ -71,3 +71,14 @@ public class Reviews
     public DateTime? RepliedAt { get; set; }
     public DateTime CreatedAt { get; set; }
 }
+
+public class AnalyticsEvents
+{
+    public Guid Id { get; set; }
+    public string? UserId { get; set; }
+    public string EventName { get; set; } = string.Empty;
+    public string? Route { get; set; }
+    public DateTime OccurredAt { get; set; }
+    public DateTime ReceivedAt { get; set; }
+    public string? MetadataJson { get; set; }
+}
