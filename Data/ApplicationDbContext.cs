@@ -20,5 +20,6 @@ namespace Rezervacie.Api.Data
         public DbSet<Reviews> Reviews { get; set; }
         public DbSet<Properties> Properties { get; set; }
         public DbSet<PropertyImages> PropertyImages { get; set; }
+        public DbSet<AnalyticsEvents> AnalyticsEvents { get; set; }
     }
 }

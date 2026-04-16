@@ -5,60 +5,65 @@ pool:
   name: ubuntu-server-24
 
 variables:
+  buildConfiguration: Release
+  dotnetVersion: 10.x
   registryHost: localhost:5001
-  imageRepository: rezervacie-portal
+  imageRepository: rezervacie-api
   imageRetentionCount: 2
   portainerWebhookUrl: 'https://ubuntu-server-24:9443/api/stacks/webhooks/db72473f-5593-4ab1-9de4-4950575d6941'
-  npm_config_cache: $(Pipeline.Workspace)/.npm
 
 stages:
   - stage: BuildAndPush
-    displayName: Build and push Portal image
+    displayName: Build, Test, Push Image
     jobs:
-      - job: BuildPortalImage
-        displayName: Build Angular and push image
+      - job: BuildTestPush
+        displayName: Build and Push API image
         steps:
-          - task: NodeTool@0
+          - task: UseDotNet@2
+            displayName: Install .NET 10
             inputs:
-              versionSource: spec
-              versionSpec: 24.x
-              checkLatest: true
-            displayName: Install Node.js
+              version: $(dotnetVersion)
+              packageType: sdk
 
-          - script: |
-              corepack enable
-              corepack prepare pnpm@10.30.1 --activate
-              pnpm --version
-              echo "##vso[task.setvariable variable=PNPM_STORE_PATH]$(pnpm store path --silent)"
-            displayName: Install pnpm (Corepack)
-
-          - task: Cache@2
+          - task: DotNetCoreCLI@2
+            displayName: Restore NuGet packages
             inputs:
-              key: 'pnpm | "$(Agent.OS)" | pnpm-lock.yaml'
-              restoreKeys: |
-                pnpm | "$(Agent.OS)"
-              path: $(PNPM_STORE_PATH)
-            displayName: Cache pnpm store
+              command: restore
+              projects: '**/*.csproj'
 
-          - task: npmAuthenticate@0
+          - task: DotNetCoreCLI@2
+            displayName: Build project
             inputs:
-              workingFile: .npmrc
-            displayName: Authenticate with Azure Artifacts
+              command: build
+              projects: rezervacie-api.csproj
+              arguments: --configuration $(buildConfiguration) --no-restore
 
-          - script: |
-              pnpm install --no-frozen-lockfile
-              pnpm run build
-            displayName: Build portal app
+          - task: DotNetCoreCLI@2
+            displayName: Run tests
+            inputs:
+              command: test
+              projects: '**/*Tests.csproj'
+              arguments: --configuration $(buildConfiguration) --no-build --logger trx --collect:"XPlat Code Coverage"
+            continueOnError: true
+
+          - task: PublishTestResults@2
+            displayName: Publish test results
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: VSTest
+              testResultsFiles: '**/*.trx'
+              mergeTestResults: true
+              failTaskOnFailedTests: false
 
           - script: |
               set -euo pipefail
 
-              IMAGE_TAG="$(node -p 'require("./package.json").version')"
+              IMAGE_TAG="$(dotnet msbuild rezervacie-api.csproj -nologo -getProperty:Version | tail -n 1 | tr -d '\r')"
               if [ -z "$IMAGE_TAG" ]; then
-                echo "##vso[task.logissue type=error]Could not read version from package.json."
+                echo "##vso[task.logissue type=error]Could not read Version from rezervacie-api.csproj."
                 exit 1
               fi
-              echo "Resolved image tag from package.json: $IMAGE_TAG"
+              echo "Resolved image tag from rezervacie-api.csproj: $IMAGE_TAG"
               echo "##vso[task.setvariable variable=imageTag]$IMAGE_TAG"
 
               TAG_CHECK_URL="http://$(registryHost)/v2/$(imageRepository)/manifests/${IMAGE_TAG}"
@@ -92,7 +97,7 @@ stages:
                 curl -fsS -X DELETE "http://$(registryHost)/v2/$(imageRepository)/manifests/${DIGEST}" >/dev/null
                 echo "Deleted old tag ${OLD_TAG} (${DIGEST})"
               done
-            displayName: Build and push portal image to local registry
+            displayName: Build and push API image to local registry
 
   - stage: Deploy
     displayName: Trigger Portainer Redeploy
@@ -108,6 +113,6 @@ stages:
                 echo "Portainer webhook is not set. Skipping automatic redeploy."
                 exit 0
               fi
-              curl --retry 3 --retry-delay 2 --retry-connrefused -fsS -X POST "$(portainerWebhookUrl)"
+              curl -fsS -X POST "$(portainerWebhookUrl)"
               echo "Portainer redeploy triggered."
             displayName: Trigger Portainer webhook
