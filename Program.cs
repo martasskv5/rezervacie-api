@@ -8,6 +8,7 @@ using Microsoft.OpenApi;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
+using System.IO;
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
@@ -105,6 +106,28 @@ builder.Services.AddSingleton<TwoFactorAuthenticationService>();
 
 builder.Services.AddScoped<ITokenService, TokenService>();
 
+// Persist Data Protection keys in a configurable directory for container scenarios.
+// This prevents key loss on container recreation when a volume is mounted.
+var dataProtectionPath = builder.Configuration["DataProtection:KeysPath"]
+    ?? Environment.GetEnvironmentVariable("DataProtection__KeysPath")
+    ?? "/root/.aspnet/DataProtection-Keys";
+
+var dataProtectionBuilder = builder.Services
+    .AddDataProtection()
+    .SetApplicationName("rezervacie-api")
+    .PersistKeysToFileSystem(new DirectoryInfo(dataProtectionPath));
+
+// Optional: encrypt at rest when a certificate path/password are provided.
+var dataProtectionCertPath = builder.Configuration["DataProtection:CertificatePath"]
+    ?? Environment.GetEnvironmentVariable("DataProtection__CertificatePath");
+var dataProtectionCertPassword = builder.Configuration["DataProtection:CertificatePassword"]
+    ?? Environment.GetEnvironmentVariable("DataProtection__CertificatePassword");
+
+if (!string.IsNullOrWhiteSpace(dataProtectionCertPath))
+{
+    dataProtectionBuilder.ProtectKeysWithCertificate(dataProtectionCertPath, dataProtectionCertPassword);
+}
+
 builder.Services.AddControllers();
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddSwaggerGen(option =>
@@ -168,7 +191,16 @@ if (!string.IsNullOrEmpty(pathBase))
     app.UseSwaggerUI();
 // }
 
-app.UseHttpsRedirection();
+// In container/proxy deployments we usually terminate TLS at the edge (nginx/ingress),
+// so redirect only when explicitly enabled or in local development.
+var enableHttpsRedirect = app.Environment.IsDevelopment()
+    || app.Configuration.GetValue<bool>("ASPNETCORE_HTTPS_REDIRECT")
+    || app.Configuration.GetValue<bool>("HttpsRedirection:Enabled");
+
+if (enableHttpsRedirect)
+{
+    app.UseHttpsRedirection();
+}
 
 // Use these middlewares before app.MapControllers()
 
