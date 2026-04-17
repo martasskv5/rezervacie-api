@@ -1,0 +1,176 @@
+trigger:
+  - develop
+
+pool:
+  name: ubuntu-server-24
+
+variables:
+  buildConfiguration: Release
+  dotnetVersion: 10.x
+  nodeVersion: 20.x
+  registryHost: localhost:5001
+  imageRepository: rezervacie-api
+  imageRetentionCount: 2
+  portainerWebhookUrl: 'https://ubuntu-server-24:9443/api/stacks/webhooks/db72473f-5593-4ab1-9de4-4950575d6941'
+
+stages:
+  - stage: BuildAndPush
+    displayName: Build, Test, Push Image
+    jobs:
+      - job: BuildTestPush
+        displayName: Build and Push API image
+        steps:
+          - task: UseDotNet@2
+            displayName: Install .NET 10
+            inputs:
+              version: $(dotnetVersion)
+              packageType: sdk
+
+          - task: DotNetCoreCLI@2
+            displayName: Restore NuGet packages
+            inputs:
+              command: restore
+              projects: '**/*.csproj'
+
+          - task: DotNetCoreCLI@2
+            displayName: Build project
+            inputs:
+              command: build
+              projects: rezervacie-api.csproj
+              arguments: --configuration $(buildConfiguration) --no-restore
+
+          - task: DotNetCoreCLI@2
+            displayName: Run tests
+            inputs:
+              command: test
+              projects: '**/*Tests.csproj'
+              arguments: --configuration $(buildConfiguration) --no-build --logger trx --collect:"XPlat Code Coverage"
+            continueOnError: true
+
+          - task: NodeTool@0
+            displayName: Install Node.js
+            inputs:
+              versionSpec: $(nodeVersion)
+
+          - task: PublishTestResults@2
+            displayName: Publish test results
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: VSTest
+              testResultsFiles: '**/*.trx'
+              mergeTestResults: true
+              failTaskOnFailedTests: false
+
+          - task: DotNetCoreCLI@2
+            displayName: Publish project
+            inputs:
+              command: publish
+              projects: rezervacie-api.csproj
+              arguments: --configuration $(buildConfiguration) --no-restore --output ./publish
+
+          - script: |
+              set -euo pipefail
+              echo "🔍 Publish diagnostics:"
+              echo "Current working directory: $(pwd)"
+              echo ""
+              echo "📋 Checking publish folder at ./publish:"
+              if [ -d "./publish" ]; then
+                echo "✅ publish/ exists"
+                echo "📊 Contents:"
+                ls -la ./publish | head -30
+                echo ""
+                echo "🔎 Looking for ZIP files:"
+                find ./publish -name "*.zip" -type f
+                echo ""
+                echo "🔎 Looking for DLL:"
+                find ./publish -name "*.dll" -type f
+                echo ""
+                if [ -f "./publish/s.zip" ]; then
+                  echo "🔓 Extracting s.zip..."
+                  cd ./publish
+                  unzip -q s.zip
+                  rm s.zip
+                  echo "✅ Extracted. Contents:"
+                  ls -la
+                  cd ..
+                fi
+              else
+                echo "❌ ./publish/ does not exist"
+                echo "📂 Root directory contents:"
+                ls -la ./
+              fi
+            displayName: Verify and extract publish output
+
+          - script: |
+              set -euo pipefail
+
+              IMAGE_TAG="$(dotnet msbuild rezervacie-api.csproj -nologo -getProperty:Version | tail -n 1 | tr -d '\r')"
+              if [ -z "$IMAGE_TAG" ]; then
+                echo "##vso[task.logissue type=error]Could not read Version from rezervacie-api.csproj."
+                exit 1
+              fi
+              echo "Resolved image tag from rezervacie-api.csproj: $IMAGE_TAG"
+              echo "##vso[task.setvariable variable=imageTag]$IMAGE_TAG"
+
+              TAG_CHECK_URL="http://$(registryHost)/v2/$(imageRepository)/manifests/${IMAGE_TAG}"
+              if curl -fsSI -H "Accept: application/vnd.docker.distribution.manifest.v2+json" "$TAG_CHECK_URL" >/dev/null 2>&1; then
+                echo "##vso[task.logissue type=warning]Docker tag already exists in registry: $(registryHost)/$(imageRepository):${IMAGE_TAG}. Stopping pipeline."
+                exit 1
+              fi
+
+              for attempt in 1 2 3; do
+                if docker build -f Dockerfile -t $(registryHost)/$(imageRepository):${IMAGE_TAG} -t $(registryHost)/$(imageRepository):dev-latest .; then
+                  break
+                fi
+                if [ "$attempt" -eq 3 ]; then
+                  echo "##vso[task.logissue type=error]docker build failed after ${attempt} attempts."
+                  exit 1
+                fi
+                delay=$((attempt * 15))
+                echo "docker build failed (attempt ${attempt}), retrying in ${delay}s..."
+                sleep "$delay"
+              done
+
+              docker push $(registryHost)/$(imageRepository):${IMAGE_TAG}
+              docker push $(registryHost)/$(imageRepository):dev-latest
+
+              echo "Pruning old semver tags from $(imageRepository); keeping $(imageRetentionCount)."
+              TAGS_JSON="$(curl -fsS "http://$(registryHost)/v2/$(imageRepository)/tags/list" || true)"
+              VERSION_TAGS="$(node -e 'let data=""; process.stdin.on("data", d => data += d); process.stdin.on("end", () => { try { const tags = (JSON.parse(data || "{}").tags || []); const semver = /^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$/; tags.filter(t => semver.test(t)).forEach(t => console.log(t)); } catch {} });' <<< "$TAGS_JSON")"
+
+              TOTAL_TAGS="$(printf '%s\n' "$VERSION_TAGS" | sed '/^$/d' | wc -l | tr -d ' ')"
+              if [ "$TOTAL_TAGS" -le "$(imageRetentionCount)" ]; then
+                echo "No old semver tags to prune."
+                exit 0
+              fi
+
+              DELETE_COUNT=$((TOTAL_TAGS - $(imageRetentionCount)))
+              printf '%s\n' "$VERSION_TAGS" | sed '/^$/d' | sort -V | head -n "$DELETE_COUNT" | while IFS= read -r OLD_TAG; do
+                [ -z "$OLD_TAG" ] && continue
+                DIGEST="$(curl -fsSI -H "Accept: application/vnd.docker.distribution.manifest.v2+json" "http://$(registryHost)/v2/$(imageRepository)/manifests/${OLD_TAG}" | awk -F': ' '/Docker-Content-Digest/ {print $2}' | tr -d '\r')"
+                if [ -z "$DIGEST" ]; then
+                  echo "##vso[task.logissue type=warning]Could not resolve digest for tag ${OLD_TAG}; skipping delete."
+                  continue
+                fi
+                curl -fsS -X DELETE "http://$(registryHost)/v2/$(imageRepository)/manifests/${DIGEST}" >/dev/null
+                echo "Deleted old tag ${OLD_TAG} (${DIGEST})"
+              done
+            displayName: Build and push API image to local registry
+
+  - stage: Deploy
+    displayName: Trigger Portainer Redeploy
+    dependsOn: BuildAndPush
+    condition: succeeded()
+    jobs:
+      - job: TriggerPortainer
+        displayName: Trigger Portainer stack webhook
+        steps:
+          - script: |
+              set -euo pipefail
+              if [ -z "$(portainerWebhookUrl)" ]; then
+                echo "Portainer webhook is not set. Skipping automatic redeploy."
+                exit 0
+              fi
+              curl -fsS -X POST "$(portainerWebhookUrl)"
+              echo "Portainer redeploy triggered."
+            displayName: Trigger Portainer webhook
