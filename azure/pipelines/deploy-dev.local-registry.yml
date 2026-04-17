@@ -79,14 +79,27 @@ stages:
                 echo "📊 Contents:"
                 ls -la ./publish | head -30
                 echo ""
+                echo "🔎 Looking for ZIP files:"
+                find ./publish -name "*.zip" -type f
+                echo ""
                 echo "🔎 Looking for DLL:"
                 find ./publish -name "*.dll" -type f
+                echo ""
+                if [ -f "./publish/s.zip" ]; then
+                  echo "🔓 Extracting s.zip..."
+                  cd ./publish
+                  unzip -q s.zip
+                  rm s.zip
+                  echo "✅ Extracted. Contents:"
+                  ls -la
+                  cd ..
+                fi
               else
                 echo "❌ ./publish/ does not exist"
                 echo "📂 Root directory contents:"
                 ls -la ./
               fi
-            displayName: Verify publish output
+            displayName: Verify and extract publish output
 
           - script: |
               set -euo pipefail
