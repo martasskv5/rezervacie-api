@@ -70,6 +70,21 @@ stages:
 
           - script: |
               set -euo pipefail
+              echo "📋 Publish folder contents:"
+              if [ -d "publish" ]; then
+                find publish -type f \( -name "*.dll" -o -name "appsettings.json" \) | head -20
+                echo ""
+                echo "📊 Publish folder structure (first 100 lines):"
+                ls -laR publish/ | head -100
+              else
+                echo "❌ publish/ folder does not exist at $(pwd)"
+                echo "Current directory contents:"
+                ls -la
+              fi
+            displayName: Verify publish output
+
+          - script: |
+              set -euo pipefail
 
               IMAGE_TAG="$(dotnet msbuild rezervacie-api.csproj -nologo -getProperty:Version | tail -n 1 | tr -d '\r')"
               if [ -z "$IMAGE_TAG" ]; then
