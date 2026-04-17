@@ -48,14 +48,43 @@ stages:
               grep -n "PackageReference" "$(projectPath)" || true
               echo ""
               echo "DTO files:"
-              find Models -maxdepth 3 -type f -name "*Request.cs" -o -name "Otp*Response.cs" | sort || true
+              find Models -maxdepth 3 -type f \( -name "*Request.cs" -o -name "Otp*Response.cs" \) | sort || true
               echo ""
               echo "Table model files:"
-              find Models -maxdepth 3 -type f -name "*Table*.cs" -o -name "Tables.cs" | sort || true
+              find Models -maxdepth 3 -type f \( -name "*Table*.cs" -o -name "Tables.cs" \) | sort || true
               echo ""
               echo "QRCoder/OtpNet usage:"
               grep -RIn "QRCoder\|OtpNet" Services "$(projectPath)" || true
             displayName: Pre-build source diagnostics
+
+          - script: |
+              set -euo pipefail
+
+              echo "=== Source consistency checks ==="
+
+              if ! grep -q 'Include="Otp.NET"' "$(projectPath)"; then
+                echo "##vso[task.logissue type=error]$(projectPath) is missing PackageReference Otp.NET. The checked-out commit is likely older or incomplete."
+                exit 1
+              fi
+
+              if ! grep -q 'Include="QRCoder.Core"' "$(projectPath)"; then
+                echo "##vso[task.logissue type=error]$(projectPath) is missing PackageReference QRCoder.Core. The checked-out commit is likely older or incomplete."
+                exit 1
+              fi
+
+              DTO_COUNT="$(find Models -maxdepth 3 -type f \( -name "*Request.cs" -o -name "Otp*Response.cs" \) | wc -l | tr -d ' ')"
+              if [ "$DTO_COUNT" -eq 0 ]; then
+                echo "##vso[task.logissue type=error]No auth DTO request/response files found in Models. This source snapshot is incompatible with AuthController."
+                exit 1
+              fi
+
+              if [ -f "Models/Tables.cs" ] && [ -d "Models/Tables" ] && find Models/Tables -maxdepth 1 -type f -name "*Table*.cs" | grep -q .; then
+                echo "##vso[task.logissue type=error]Both Models/Tables.cs and Models/Tables/*Table*.cs exist. This causes duplicate type definitions."
+                exit 1
+              fi
+
+              echo "Source consistency checks passed."
+            displayName: Validate source consistency before restore/build
 
           - task: UseDotNet@2
             displayName: Install .NET 10
