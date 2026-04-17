@@ -8,6 +8,7 @@ variables:
   buildConfiguration: Release
   dotnetVersion: 10.x
   nodeVersion: 20.x
+  projectPath: rezervacie-api.csproj
   registryHost: 172.19.0.2:5000
   imageRepository: rezervacie-api
   imageRetentionCount: 5
@@ -20,6 +21,10 @@ stages:
       - job: BuildTestPush
         displayName: Build and Push API image
         steps:
+          - checkout: self
+            clean: true
+            fetchDepth: 0
+
           - task: UseDotNet@2
             displayName: Install .NET 10
             inputs:
@@ -30,13 +35,15 @@ stages:
             displayName: Restore NuGet packages
             inputs:
               command: restore
-              projects: '**/*.csproj'
+              projects: $(projectPath)
+              workingDirectory: $(Build.SourcesDirectory)
 
           - task: DotNetCoreCLI@2
             displayName: Build project
             inputs:
               command: build
-              projects: rezervacie-api.csproj
+              projects: $(projectPath)
+              workingDirectory: $(Build.SourcesDirectory)
               arguments: --configuration $(buildConfiguration) --no-restore
 
           - task: DotNetCoreCLI@2
@@ -65,7 +72,8 @@ stages:
             displayName: Publish project
             inputs:
               command: publish
-              projects: rezervacie-api.csproj
+              projects: $(projectPath)
+              workingDirectory: $(Build.SourcesDirectory)
               arguments: --configuration $(buildConfiguration) --no-restore --output ./publish
 
           - script: |
@@ -104,12 +112,12 @@ stages:
           - script: |
               set -euo pipefail
 
-              IMAGE_TAG="$(dotnet msbuild rezervacie-api.csproj -nologo -getProperty:Version | tail -n 1 | tr -d '\r')"
+              IMAGE_TAG="$(dotnet msbuild $(projectPath) -nologo -getProperty:Version | tail -n 1 | tr -d '\r')"
               if [ -z "$IMAGE_TAG" ]; then
-                echo "##vso[task.logissue type=error]Could not read Version from rezervacie-api.csproj."
+                echo "##vso[task.logissue type=error]Could not read Version from $(projectPath)."
                 exit 1
               fi
-              echo "Resolved image tag from rezervacie-api.csproj: $IMAGE_TAG"
+              echo "Resolved image tag from $(projectPath): $IMAGE_TAG"
               echo "##vso[task.setvariable variable=imageTag]$IMAGE_TAG"
 
               TAG_CHECK_URL="http://$(registryHost)/v2/$(imageRepository)/manifests/${IMAGE_TAG}"
