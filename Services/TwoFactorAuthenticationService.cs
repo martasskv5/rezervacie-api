@@ -26,7 +26,7 @@ namespace Rezervacie.Api.Services
             return base32Secret;
         }
 
-        public string GenerateQrCodeUri(string secretKey, string userEmail, string issuer = null)
+        public string GenerateQrCodeUri(string secretKey, string userEmail, string? issuer = null)
         {
             issuer ??= _configuration["MFA:Issuer"] ?? "Rezervacie";
             // Generate the QR code URI for Google Authenticator

@@ -6,13 +6,16 @@ using Rezervacie.Api.Models;
 using Rezervacie.Api.Services;
 using Microsoft.OpenApi;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
 using System.IO;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
-string connectionString = builder.Configuration.GetConnectionString("default");
+var connectionString = builder.Configuration.GetConnectionString("default")
+    ?? throw new InvalidOperationException("Connection string 'default' was not found.");
 builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseNpgsql(connectionString));
 
 builder.Services.AddAuthorization(options =>
@@ -44,6 +47,9 @@ builder.Services.AddAuthentication(options =>
 {
     options.SaveToken = true;
     options.RequireHttpsMetadata = false;
+    var jwtSecret = builder.Configuration["JWT:Secret"]
+        ?? throw new InvalidOperationException("JWT:Secret is not configured.");
+
     options.TokenValidationParameters = new TokenValidationParameters
     {
         ValidateIssuer = true,
@@ -51,7 +57,7 @@ builder.Services.AddAuthentication(options =>
         ValidAudience = builder.Configuration["JWT:ValidAudience"],
         ValidIssuer = builder.Configuration["JWT:ValidIssuer"],
         ClockSkew = TimeSpan.Zero,
-        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(builder.Configuration["JWT:Secret"]))
+        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecret))
     };
     if (builder.Environment.IsDevelopment())
     {
@@ -120,12 +126,10 @@ var dataProtectionBuilder = builder.Services
 // Optional: encrypt at rest when a certificate path/password are provided.
 var dataProtectionCertPath = builder.Configuration["DataProtection:CertificatePath"]
     ?? Environment.GetEnvironmentVariable("DataProtection__CertificatePath");
-var dataProtectionCertPassword = builder.Configuration["DataProtection:CertificatePassword"]
-    ?? Environment.GetEnvironmentVariable("DataProtection__CertificatePassword");
 
 if (!string.IsNullOrWhiteSpace(dataProtectionCertPath))
 {
-    dataProtectionBuilder.ProtectKeysWithCertificate(dataProtectionCertPath, dataProtectionCertPassword);
+    dataProtectionBuilder.ProtectKeysWithCertificate(dataProtectionCertPath);
 }
 
 builder.Services.AddControllers();
