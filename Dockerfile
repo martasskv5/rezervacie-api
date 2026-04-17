@@ -3,7 +3,19 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
 COPY . .
-RUN dotnet restore rezervacie-api.csproj
+RUN set -eu; \
+    for attempt in 1 2 3 4 5; do \
+      if dotnet restore rezervacie-api.csproj; then \
+        exit 0; \
+      fi; \
+      if [ "$attempt" -eq 5 ]; then \
+        echo "dotnet restore failed after ${attempt} attempts"; \
+        exit 1; \
+      fi; \
+      delay=$((attempt * 10)); \
+      echo "dotnet restore failed (attempt ${attempt}), retrying in ${delay}s..."; \
+      sleep "$delay"; \
+    done
 RUN dotnet publish rezervacie-api.csproj -c Release -o /app/publish /p:UseAppHost=false
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine AS runtime

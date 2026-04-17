@@ -78,7 +78,19 @@ stages:
                 exit 1
               fi
 
-              docker build -f Dockerfile -t $(registryHost)/$(imageRepository):${IMAGE_TAG} -t $(registryHost)/$(imageRepository):dev-latest .
+              for attempt in 1 2 3; do
+                if docker build -f Dockerfile -t $(registryHost)/$(imageRepository):${IMAGE_TAG} -t $(registryHost)/$(imageRepository):dev-latest .; then
+                  break
+                fi
+                if [ "$attempt" -eq 3 ]; then
+                  echo "##vso[task.logissue type=error]docker build failed after ${attempt} attempts."
+                  exit 1
+                fi
+                delay=$((attempt * 15))
+                echo "docker build failed (attempt ${attempt}), retrying in ${delay}s..."
+                sleep "$delay"
+              done
+
               docker push $(registryHost)/$(imageRepository):${IMAGE_TAG}
               docker push $(registryHost)/$(imageRepository):dev-latest
 
