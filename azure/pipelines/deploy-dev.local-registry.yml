@@ -61,6 +61,13 @@ stages:
               mergeTestResults: true
               failTaskOnFailedTests: false
 
+          - task: DotNetCoreCLI@2
+            displayName: Publish project
+            inputs:
+              command: publish
+              projects: rezervacie-api.csproj
+              arguments: --configuration $(buildConfiguration) --no-restore --output $(Build.SourcesDirectory)/publish
+
           - script: |
               set -euo pipefail
 
