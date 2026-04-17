@@ -66,20 +66,25 @@ stages:
             inputs:
               command: publish
               projects: rezervacie-api.csproj
-              arguments: --configuration $(buildConfiguration) --no-restore --output $(Build.SourcesDirectory)/publish
+              arguments: --configuration $(buildConfiguration) --no-restore --output ./publish
 
           - script: |
               set -euo pipefail
-              echo "📋 Publish folder contents:"
-              if [ -d "publish" ]; then
-                find publish -type f \( -name "*.dll" -o -name "appsettings.json" \) | head -20
+              echo "🔍 Publish diagnostics:"
+              echo "Current working directory: $(pwd)"
+              echo ""
+              echo "📋 Checking publish folder at ./publish:"
+              if [ -d "./publish" ]; then
+                echo "✅ publish/ exists"
+                echo "📊 Contents:"
+                ls -la ./publish | head -30
                 echo ""
-                echo "📊 Publish folder structure (first 100 lines):"
-                ls -laR publish/ | head -100
+                echo "🔎 Looking for DLL:"
+                find ./publish -name "*.dll" -type f
               else
-                echo "❌ publish/ folder does not exist at $(pwd)"
-                echo "Current directory contents:"
-                ls -la
+                echo "❌ ./publish/ does not exist"
+                echo "📂 Root directory contents:"
+                ls -la ./
               fi
             displayName: Verify publish output
 
