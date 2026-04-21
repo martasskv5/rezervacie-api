@@ -23,7 +23,6 @@ CREATE TABLE IF NOT EXISTS "AspNetUsers" (
     "PhoneNumber" text,
     "PhoneNumberConfirmed" boolean NOT NULL,
     "TwoFactorEnabled" boolean NOT NULL,
-    "TwoFactorSecretKey" text,
     "LockoutEnd" timestamp with time zone,
     "LockoutEnabled" boolean NOT NULL,
     "AccessFailedCount" integer NOT NULL
@@ -32,10 +31,6 @@ CREATE TABLE IF NOT EXISTS "AspNetUsers" (
 -- Create indexes for AspNetUsers
 CREATE INDEX IF NOT EXISTS "EmailIndex" ON "AspNetUsers"("NormalizedEmail");
 CREATE UNIQUE INDEX IF NOT EXISTS "UserNameIndex" ON "AspNetUsers"("NormalizedUserName");
-
--- Add TwoFactorSecretKey column to existing databases (idempotent)
-ALTER TABLE "AspNetUsers"
-    ADD COLUMN IF NOT EXISTS "TwoFactorSecretKey" text;
 
 -- AspNetRoleClaims table
 CREATE TABLE IF NOT EXISTS "AspNetRoleClaims" (
