@@ -229,9 +229,11 @@ public class EmailSender : IEmailSender<ApplicationUser>
             
             var payload = new
             {
-                to = email,
+                sender_email = "admin@0z6sw.qzz.io",
+                recipient_emails = email,
                 subject = subject,
-                body = htmlMessage
+                body = htmlMessage,
+                user = "admin@0z6sw.onmicrosoft.com"
             };
 
             var jsonContent = JsonSerializer.Serialize(payload);
