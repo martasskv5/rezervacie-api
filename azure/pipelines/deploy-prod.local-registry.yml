@@ -12,7 +12,7 @@ variables:
   registryHost: 172.19.0.2:5000
   imageRepository: rezervacie-api
   imageRetentionCount: 5
-  portainerWebhookUrl: ''
+  portainerWebhookUrl: 'https://portainer.martas.internal/api/stacks/webhooks/f1704093-6df1-489c-affe-c007ed5ff9d7'
 
 stages:
   - stage: BuildAndPush
