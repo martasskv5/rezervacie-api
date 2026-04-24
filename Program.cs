@@ -189,11 +189,11 @@ if (!string.IsNullOrEmpty(pathBase))
 // app.MapIdentityApi<ApplicationUser>();
 
 // Configure the HTTP request pipeline.
-// if (app.Environment.IsDevelopment())
-// {
+if (app.Environment.IsDevelopment())
+{
     app.UseSwagger();
     app.UseSwaggerUI();
-// }
+}
 
 // In container/proxy deployments we usually terminate TLS at the edge (nginx/ingress),
 // so redirect only when explicitly enabled or in local development.
