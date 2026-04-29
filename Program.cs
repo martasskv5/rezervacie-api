@@ -16,7 +16,12 @@ var builder = WebApplication.CreateBuilder(args);
 // Add services to the container.
 var connectionString = builder.Configuration.GetConnectionString("default")
     ?? throw new InvalidOperationException("Connection string 'default' was not found.");
-builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseNpgsql(connectionString));
+builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseNpgsql(
+    connectionString,
+    npgsqlOptions => npgsqlOptions.EnableRetryOnFailure(
+        maxRetryCount: 5,
+        maxRetryDelay: TimeSpan.FromSeconds(2),
+        errorCodesToAdd: null)));
 
 builder.Services.AddAuthorization(options =>
 {
@@ -116,7 +121,7 @@ builder.Services.AddScoped<ITokenService, TokenService>();
 // This prevents key loss on container recreation when a volume is mounted.
 var dataProtectionPath = builder.Configuration["DataProtection:KeysPath"]
     ?? Environment.GetEnvironmentVariable("DataProtection__KeysPath")
-    ?? "/root/.aspnet/DataProtection-Keys";
+    ?? "/tmp/rezervacie-api/DataProtection-Keys";
 
 var dataProtectionBuilder = builder.Services
     .AddDataProtection()

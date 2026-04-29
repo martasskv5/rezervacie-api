@@ -73,3 +73,11 @@ public record BlockData(
     DateTime CheckIn,
     DateTime CheckOut
 );
+
+public record Users(
+    string Id,
+    string UserName,
+    string Email,
+    string Role,
+    string PropertySlug
+);
