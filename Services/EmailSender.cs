@@ -221,42 +221,96 @@ public class EmailSender : IEmailSender<ApplicationUser>
 
     private async Task SendEmailAsync(string email, string subject, string htmlMessage)
     {
-        try
+        var webhookUrl = _configuration["Email:WebhookUrl"] ?? "https://n8n.tail180835.ts.net/webhook/msft/outlook/send";
+        var timeoutSeconds = _configuration.GetValue<int?>("Email:TimeoutSeconds") ?? 15;
+        var retryCount = Math.Max(1, _configuration.GetValue<int?>("Email:RetryCount") ?? 3);
+        var retryDelayMs = Math.Max(0, _configuration.GetValue<int?>("Email:RetryDelayMs") ?? 500);
+
+        var httpClient = _httpClientFactory.CreateClient();
+
+        var payload = new
         {
-            var webhookUrl = _configuration["Email:WebhookUrl"] ?? "https://n8n.tail180835.ts.net/webhook/msft/outlook/send";
-            
-            var httpClient = _httpClientFactory.CreateClient();
-            
-            var payload = new
+            sender_email = "admin@0z6sw.qzz.io",
+            recipient_emails = email,
+            subject = subject,
+            body = htmlMessage,
+            user = "admin@0z6sw.onmicrosoft.com"
+        };
+
+        var jsonContent = JsonSerializer.Serialize(payload);
+
+        _logger.LogInformation(
+            "Sending email to {Email} with subject '{Subject}' via {WebhookUrl}",
+            email,
+            subject,
+            webhookUrl);
+
+        Exception? lastException = null;
+
+        for (var attempt = 1; attempt <= retryCount; attempt++)
+        {
+            try
             {
-                to = email,
-                subject = subject,
-                body = htmlMessage
-            };
+                using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+                using var content = new StringContent(jsonContent, Encoding.UTF8, "application/json");
+                var response = await httpClient.PostAsync(webhookUrl, content, timeoutCts.Token);
 
-            var jsonContent = JsonSerializer.Serialize(payload);
-            var content = new StringContent(jsonContent, Encoding.UTF8, "application/json");
+                if (response.IsSuccessStatusCode)
+                {
+                    _logger.LogInformation("Email sent successfully to {Email}", email);
+                    return;
+                }
 
-            _logger.LogInformation("Sending email to {Email} with subject '{Subject}'", email, subject);
+                var responseBody = await response.Content.ReadAsStringAsync(timeoutCts.Token);
+                var statusCode = (int)response.StatusCode;
 
-            var response = await httpClient.PostAsync(webhookUrl, content);
+                if (statusCode >= 500 && attempt < retryCount)
+                {
+                    _logger.LogWarning(
+                        "Email send failed for {Email} with HTTP {StatusCode} on attempt {Attempt}/{RetryCount}. Retrying. Response: {Response}",
+                        email,
+                        statusCode,
+                        attempt,
+                        retryCount,
+                        responseBody);
 
-            if (response.IsSuccessStatusCode)
-            {
-                _logger.LogInformation("Email sent successfully to {Email}", email);
+                    await Task.Delay(retryDelayMs * attempt);
+                    continue;
+                }
+
+                throw new HttpRequestException(
+                    $"Email webhook returned HTTP {(int)response.StatusCode} ({response.StatusCode}). Body: {responseBody}");
             }
-            else
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
             {
-                var responseBody = await response.Content.ReadAsStringAsync();
-                _logger.LogError("Failed to send email to {Email}. Status: {StatusCode}, Response: {Response}", 
-                    email, response.StatusCode, responseBody);
-                throw new Exception($"Failed to send email. Status: {response.StatusCode}");
+                lastException = ex;
+
+                if (attempt == retryCount)
+                {
+                    break;
+                }
+
+                _logger.LogWarning(
+                    ex,
+                    "Transient email send failure for {Email} on attempt {Attempt}/{RetryCount}. Retrying in {DelayMs}ms",
+                    email,
+                    attempt,
+                    retryCount,
+                    retryDelayMs * attempt);
+
+                await Task.Delay(retryDelayMs * attempt);
             }
         }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Error sending email to {Email}", email);
-            throw;
-        }
+
+        _logger.LogError(
+            lastException,
+            "Error sending email to {Email} via {WebhookUrl} after {RetryCount} attempts",
+            email,
+            webhookUrl,
+            retryCount);
+
+        throw new InvalidOperationException(
+            $"Failed to send email to '{email}' via '{webhookUrl}' after {retryCount} attempts.",
+            lastException);
     }
 }

@@ -177,12 +177,19 @@ public class ReservationsController : ControllerBase
 
         var cancellationLink = BuildReservationCancellationLink(reservation.Id, reservation.CreatedAt);
 
-        await emailSender.SendReservationCreatedGuestEmailAsync(
-            request.GuestEmail,
-            property.Title,
-            checkIn,
-            checkOut,
-            cancellationLink);
+        try
+        {
+            await emailSender.SendReservationCreatedGuestEmailAsync(
+                request.GuestEmail,
+                property.Title,
+                checkIn,
+                checkOut,
+                cancellationLink);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to send guest reservation created email for reservation {ReservationId}", reservation.Id);
+        }
 
         try
         {

@@ -6,12 +6,16 @@ using Rezervacie.Api.Models;
 using Rezervacie.Api.Services;
 using Microsoft.OpenApi;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
+using System.IO;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
-string connectionString = builder.Configuration.GetConnectionString("default");
+var connectionString = builder.Configuration.GetConnectionString("default")
+    ?? throw new InvalidOperationException("Connection string 'default' was not found.");
 builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseNpgsql(connectionString));
 
 builder.Services.AddAuthorization(options =>
@@ -43,6 +47,9 @@ builder.Services.AddAuthentication(options =>
 {
     options.SaveToken = true;
     options.RequireHttpsMetadata = false;
+    var jwtSecret = builder.Configuration["JWT:Secret"]
+        ?? throw new InvalidOperationException("JWT:Secret is not configured.");
+
     options.TokenValidationParameters = new TokenValidationParameters
     {
         ValidateIssuer = true,
@@ -50,7 +57,7 @@ builder.Services.AddAuthentication(options =>
         ValidAudience = builder.Configuration["JWT:ValidAudience"],
         ValidIssuer = builder.Configuration["JWT:ValidIssuer"],
         ClockSkew = TimeSpan.Zero,
-        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(builder.Configuration["JWT:Secret"]))
+        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecret))
     };
     if (builder.Environment.IsDevelopment())
     {
@@ -104,6 +111,26 @@ builder.Services.AddSingleton<TwoFactorAuthenticationService>();
 // });
 
 builder.Services.AddScoped<ITokenService, TokenService>();
+
+// Persist Data Protection keys in a configurable directory for container scenarios.
+// This prevents key loss on container recreation when a volume is mounted.
+var dataProtectionPath = builder.Configuration["DataProtection:KeysPath"]
+    ?? Environment.GetEnvironmentVariable("DataProtection__KeysPath")
+    ?? "/root/.aspnet/DataProtection-Keys";
+
+var dataProtectionBuilder = builder.Services
+    .AddDataProtection()
+    .SetApplicationName("rezervacie-api")
+    .PersistKeysToFileSystem(new DirectoryInfo(dataProtectionPath));
+
+// Optional: encrypt at rest when a certificate path/password are provided.
+var dataProtectionCertPath = builder.Configuration["DataProtection:CertificatePath"]
+    ?? Environment.GetEnvironmentVariable("DataProtection__CertificatePath");
+
+if (!string.IsNullOrWhiteSpace(dataProtectionCertPath))
+{
+    dataProtectionBuilder.ProtectKeysWithCertificate(dataProtectionCertPath);
+}
 
 builder.Services.AddControllers();
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
@@ -162,13 +189,22 @@ if (!string.IsNullOrEmpty(pathBase))
 // app.MapIdentityApi<ApplicationUser>();
 
 // Configure the HTTP request pipeline.
-// if (app.Environment.IsDevelopment())
-// {
+if (app.Environment.IsDevelopment())
+{
     app.UseSwagger();
     app.UseSwaggerUI();
-// }
+}
 
-app.UseHttpsRedirection();
+// In container/proxy deployments we usually terminate TLS at the edge (nginx/ingress),
+// so redirect only when explicitly enabled or in local development.
+var enableHttpsRedirect = app.Environment.IsDevelopment()
+    || app.Configuration.GetValue<bool>("ASPNETCORE_HTTPS_REDIRECT")
+    || app.Configuration.GetValue<bool>("HttpsRedirection:Enabled");
+
+if (enableHttpsRedirect)
+{
+    app.UseHttpsRedirection();
+}
 
 // Use these middlewares before app.MapControllers()
 
