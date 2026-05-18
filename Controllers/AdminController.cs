@@ -104,4 +104,34 @@ public class AdminController : ControllerBase
 
         return Ok();
     }
+
+    [HttpPatch("editUser/{userId}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> EditUser(string userId, [FromBody] Patch.EditUserRequest userDto)
+    {
+        var user = await _userManager.FindByIdAsync(userId);
+        if (user == null)
+        {
+            return NotFound();
+        }
+
+        user.Name = userDto.UserName;
+        user.Email = userDto.Email;
+        var currentRoles = await _userManager.GetRolesAsync(user);
+        if (userDto.Role != null && !currentRoles.Contains(userDto.Role))
+        {
+            await _userManager.RemoveFromRolesAsync(user, currentRoles);
+            await _userManager.AddToRoleAsync(user, userDto.Role);
+        }
+
+        var result = await _userManager.UpdateAsync(user);
+        if (!result.Succeeded)
+        {
+            return StatusCode(StatusCodes.Status500InternalServerError, "Error updating user");
+        }
+
+        return Ok();
+    }
 }

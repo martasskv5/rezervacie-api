@@ -45,3 +45,10 @@ public record UpdateBlockedDatesRequest(
     string CheckIn,
     string CheckOut
 );
+
+public record EditUserRequest(
+    string Id,
+    string? UserName,
+    string? Email,
+    string? Role
+);
