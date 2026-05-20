@@ -73,3 +73,87 @@ public record BlockData(
     DateTime CheckIn,
     DateTime CheckOut
 );
+
+public record Users(
+    string Id,
+    string UserName,
+    string Email,
+    string Role,
+    string PropertySlug
+);
+
+// ==================== ADMIN PROPERTIES DTOs ====================
+
+public record AdminUserSummary(
+    string Id,
+    string Name,
+    string Email
+);
+
+public record AdminPropertyListItem(
+    Guid Id,
+    string Title,
+    string City,
+    string Address,
+    decimal PricePerNight,
+    PropertyStatus Status,
+    bool IsActive,
+    DateTime CreatedAt,
+    AdminUserSummary Owner,
+    int ImageCount
+);
+
+public record AdminPropertyImageDto(
+    Guid Id,
+    string ImageUrl,
+    bool IsPrimary,
+    int SortOrder,
+    DateTime CreatedAt
+);
+
+public record AdminAmenityDto(
+    Guid Id,
+    string Name,
+    string IconSlug,
+    string IconPack
+);
+
+public record AdminPropertyDetail(
+    Guid Id,
+    string Title,
+    string Description,
+    decimal PricePerNight,
+    int MaxGuests,
+    int MinGuests,
+    string City,
+    string Address,
+    double Latitude,
+    double Longitude,
+    PropertyStatus Status,
+    bool IsActive,
+    DateTime CreatedAt,
+    DateTime? UpdatedAt,
+    string Slug,
+    AdminUserSummary Owner,
+    AdminPropertyImageDto[] Images,
+    AdminAmenityDto[] Amenities
+);
+
+public record AdminPaginatedProperties(
+    int TotalCount,
+    int Page,
+    int PageSize,
+    int TotalPages,
+    bool HasNextPage,
+    bool HasPreviousPage,
+    AdminPropertyListItem[] Items
+);
+
+// ==================== ENUMS ====================
+
+public enum PropertyStatus
+{
+    Active = 0,
+    Inactive = 1,
+    Archived = 2
+}

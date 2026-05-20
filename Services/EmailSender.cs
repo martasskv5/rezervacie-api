@@ -200,6 +200,19 @@ public class EmailSender : IEmailSender<ApplicationUser>
         await SendEmailAsync(email, subject, htmlMessage);
     }
 
+    public async Task SendUserDeletedEmailAsync(string email)
+    {
+        var subject = "Účet bol zrušený";
+        var htmlMessage = await LoadTemplateAsync(
+            "DeleteUserEmail.html",
+            new Dictionary<string, string>
+            {
+                ["Email"] = email
+            });
+
+        await SendEmailAsync(email, subject, htmlMessage);
+    }
+
     private async Task<string> LoadTemplateAsync(string templateFileName, IReadOnlyDictionary<string, string> values)
     {
         var templatePath = Path.Combine(_environment.ContentRootPath, "EmailTemplates", templateFileName);

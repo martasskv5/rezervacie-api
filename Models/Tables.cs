@@ -1,3 +1,5 @@
+using Rezervacie.Api.Models.DTOs.Get;
+
 namespace Rezervacie.Api.Models.Tables;
 
 public class Amenities
@@ -33,7 +35,10 @@ public class Properties
     public double Longitude { get; set; }
     public bool IsActive { get; set; }
     public DateTime CreatedAt { get; set; }
+    public DateTime? UpdatedAt { get; set; }
     public string Slug { get; set; }
+    public PropertyStatus Status { get; set; } = PropertyStatus.Active;
+    public bool IsDeleted { get; set; } = false;
 }
 
 public class PropertyImages
@@ -81,4 +86,28 @@ public class AnalyticsEvents
     public DateTime OccurredAt { get; set; }
     public DateTime ReceivedAt { get; set; }
     public string? MetadataJson { get; set; }
+}
+
+// ==================== PROPERTY AUDIT LOGGING ====================
+
+public class PropertyAuditLog
+{
+    public Guid Id { get; set; }
+    public Guid PropertyId { get; set; }
+    public string AdminUserId { get; set; }
+    public PropertyAuditAction Action { get; set; }
+    public string Changes { get; set; } // JSON serialized changes
+    public string? IpAddress { get; set; }
+    public string? UserAgent { get; set; }
+    public DateTime CreatedAt { get; set; }
+}
+
+public enum PropertyAuditAction
+{
+    Created = 0,
+    Updated = 1,
+    Deleted = 2,
+    ImageAdded = 3,
+    ImageReordered = 4,
+    ImageDeleted = 5
 }
