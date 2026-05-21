@@ -9,7 +9,7 @@ variables:
   dotnetVersion: 10.x
   nodeVersion: 20.x
   projectPath: rezervacie-api.csproj
-  registryHost: 172.19.0.2:5000
+  registryHost: 10.88.1.42:5000
   imageRepository: rezervacie-api
   imageRetentionCount: 5
   portainerWebhookUrl: 'https://portainer.martas.internal/api/stacks/webhooks/f1704093-6df1-489c-affe-c007ed5ff9d7'
