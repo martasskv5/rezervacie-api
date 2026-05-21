@@ -117,6 +117,9 @@ builder.Services.AddSingleton<TwoFactorAuthenticationService>();
 
 builder.Services.AddScoped<ITokenService, TokenService>();
 
+// Cloudflare Turnstile service for bot protection
+builder.Services.AddHttpClient<TurnstileService>();
+
 // Persist Data Protection keys in a configurable directory for container scenarios.
 // This prevents key loss on container recreation when a volume is mounted.
 var dataProtectionPath = builder.Configuration["DataProtection:KeysPath"]
