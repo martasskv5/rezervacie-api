@@ -90,6 +90,7 @@ public class AuthController : ControllerBase
     }
 
     [HttpPost("login")]
+    [ServiceFilter(typeof(TurnstileFilter))]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -133,6 +134,13 @@ public class AuthController : ControllerBase
             }
 
             _logger.LogInformation("Password validated for user: {Email}", request.Email);
+
+            // Validate Turnstile token
+            // if (string.IsNullOrEmpty(request.TurnstileToken))
+            // {
+            //     _logger.LogWarning("Login attempt without Turnstile token for user: {Email}", request.Email);
+            //     return BadRequest(new { message = "Turnstile token is required" });
+            // }
 
             // Check if user has 2FA enabled
             if (user.TwoFactorEnabled)
