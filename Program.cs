@@ -16,7 +16,12 @@ var builder = WebApplication.CreateBuilder(args);
 // Add services to the container.
 var connectionString = builder.Configuration.GetConnectionString("default")
     ?? throw new InvalidOperationException("Connection string 'default' was not found.");
-builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseNpgsql(connectionString));
+builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseNpgsql(
+    connectionString,
+    npgsqlOptions => npgsqlOptions.EnableRetryOnFailure(
+        maxRetryCount: 5,
+        maxRetryDelay: TimeSpan.FromSeconds(2),
+        errorCodesToAdd: null)));
 
 builder.Services.AddAuthorization(options =>
 {
@@ -70,7 +75,7 @@ builder.Services.AddAuthentication(options =>
                     .Replace("\n", " ")
                     .Replace("\r", " ")
                     .Replace("\t", " ");
-                context.Response.Headers.Add("X-Debug-Error", sanitizedMessage);
+                context.Response.Headers["X-Debug-Error"] = sanitizedMessage;
                 return Task.CompletedTask;
             }
         };
@@ -112,11 +117,15 @@ builder.Services.AddSingleton<TwoFactorAuthenticationService>();
 
 builder.Services.AddScoped<ITokenService, TokenService>();
 
+// Cloudflare Turnstile service for bot protection
+builder.Services.AddHttpClient<TurnstileService>();
+builder.Services.AddScoped<TurnstileFilter>();
+
 // Persist Data Protection keys in a configurable directory for container scenarios.
 // This prevents key loss on container recreation when a volume is mounted.
 var dataProtectionPath = builder.Configuration["DataProtection:KeysPath"]
     ?? Environment.GetEnvironmentVariable("DataProtection__KeysPath")
-    ?? "/root/.aspnet/DataProtection-Keys";
+    ?? "/tmp/rezervacie-api/DataProtection-Keys";
 
 var dataProtectionBuilder = builder.Services
     .AddDataProtection()

@@ -12,3 +12,9 @@ public record BlockDatesRequest(
     string CheckIn,
     string CheckOut
 );
+
+// ==================== ADMIN PROPERTIES DTOs ====================
+
+public record AdminUploadImagesResponse(
+    Guid[] ImageIds
+);

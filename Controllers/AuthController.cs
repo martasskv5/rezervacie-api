@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Rezervacie.Api.Models;
 using Rezervacie.Api.Models.DTOs;
 using Rezervacie.Api.Services;
+using Npgsql;
 using System.Security.Claims;
 using System.IdentityModel.Tokens.Jwt;
 using Microsoft.IdentityModel.Tokens;
@@ -89,117 +90,126 @@ public class AuthController : ControllerBase
     }
 
     [HttpPost("login")]
+    [ServiceFilter(typeof(TurnstileFilter))]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public async Task<ActionResult> Login([FromBody] LoginRequest request)
     {
-        _logger.LogInformation("Login attempt for email: {Email}, has 2FA code: {Has2FACode}", 
-            request.Email, !string.IsNullOrEmpty(request.TwoFactorCode));
-
-        if (string.IsNullOrEmpty(request.Email) || string.IsNullOrEmpty(request.Password))
-        {
-            _logger.LogWarning("Login attempt with missing email or password");
-            return BadRequest(new { message = "Email and password are required" });
-        }
-
-        // Find user by email
-        var user = await _userManager.FindByEmailAsync(request.Email);
-        if (user == null)
-        {
-            _logger.LogWarning("Login attempt for non-existent user: {Email}", request.Email);
-            return Unauthorized(new { message = "Invalid email or password" });
-        }
-
-        _logger.LogInformation("Found user {UserId}: EmailConfirmed={EmailConfirmed}, TwoFactorEnabled={TwoFactorEnabled}, Has2FASecret={HasSecret}",
-            user.Id, user.EmailConfirmed, user.TwoFactorEnabled, !string.IsNullOrEmpty(user.TwoFactorSecretKey));
-
-        // Check if email is confirmed
-        if (!user.EmailConfirmed)
-        {
-            _logger.LogWarning("Login attempt with unconfirmed email for user: {Email}", request.Email);
-            return Unauthorized(new { message = "Email not confirmed. Please check your email for the confirmation link." });
-        }
-
-        // Validate password
-        if (!await _userManager.CheckPasswordAsync(user, request.Password))
-        {
-            _logger.LogWarning("Invalid password attempt for user: {Email}", request.Email);
-            return Unauthorized(new { message = "Invalid email or password" });
-        }
-
-        _logger.LogInformation("Password validated for user: {Email}", request.Email);
-
-        // Check if user has 2FA enabled
-        if (user.TwoFactorEnabled)
-        {
-            _logger.LogInformation("User {Email} has 2FA enabled", request.Email);
-            
-            // 2FA is enabled, check if code was provided
-            if (string.IsNullOrEmpty(request.TwoFactorCode))
-            {
-                _logger.LogInformation("User {Email} provided no 2FA code, requesting it", request.Email);
-                // No code provided, return 401 to prompt for code
-                return Unauthorized(new 
-                { 
-                    message = "Two-factor code required",
-                    requiresTwoFactor = true,
-                    email = user.Email
-                });
-            }
-
-            // Validate the 2FA code
-            if (user.TwoFactorSecretKey == null)
-            {
-                _logger.LogError("User {UserId} ({Email}) has 2FA enabled but no secret key stored", user.Id, user.Email);
-                return BadRequest(new { message = "2FA configuration error. Please contact support." });
-            }
-
-            _logger.LogInformation("Validating 2FA code for user {Email}. Code length: {CodeLength}", 
-                request.Email, request.TwoFactorCode?.Length);
-
-            // Validate TOTP code
-            var isValid = _twoFactorAuthService.ValidateOtpCode(user.TwoFactorSecretKey, request.TwoFactorCode);
-            _logger.LogInformation("2FA code validation result for {Email}: {Valid}", request.Email, isValid);
-            
-            if (!isValid)
-            {
-                _logger.LogWarning("Invalid 2FA code provided by user: {Email}", request.Email);
-                return Unauthorized(new { message = "Invalid two-factor code" });
-            }
-        }
-
-        // Create JWT token
-        var claims = new List<Claim>
-        {
-            new Claim(ClaimTypes.NameIdentifier, user.Id),
-            new Claim(ClaimTypes.Email, user.Email!),
-            new Claim(ClaimTypes.Name, user.Name),
-            new Claim("TwoFactorEnabled", user.TwoFactorEnabled.ToString())
-        };
-
-        var roles = await _userManager.GetRolesAsync(user);
-        foreach (var role in roles)
-        {
-            claims.Add(new Claim(ClaimTypes.Role, role));
-        }
-
-        _logger.LogInformation("Creating JWT token for user {UserId} ({Email}) with claims: NameIdentifier={NameIdentifier}", 
-            user.Id, user.Email, user.Id);
-
         try
         {
+            _logger.LogInformation("Login attempt for email: {Email}, has 2FA code: {Has2FACode}",
+                request.Email, !string.IsNullOrEmpty(request.TwoFactorCode));
+
+            if (string.IsNullOrEmpty(request.Email) || string.IsNullOrEmpty(request.Password))
+            {
+                _logger.LogWarning("Login attempt with missing email or password");
+                return BadRequest(new { message = "Email and password are required" });
+            }
+
+            // Find user by email
+            var user = await _userManager.FindByEmailAsync(request.Email);
+            if (user == null)
+            {
+                _logger.LogWarning("Login attempt for non-existent user: {Email}", request.Email);
+                return Unauthorized(new { message = "Invalid email or password" });
+            }
+
+            _logger.LogInformation("Found user {UserId}: EmailConfirmed={EmailConfirmed}, TwoFactorEnabled={TwoFactorEnabled}, Has2FASecret={HasSecret}",
+                user.Id, user.EmailConfirmed, user.TwoFactorEnabled, !string.IsNullOrEmpty(user.TwoFactorSecretKey));
+
+            // Check if email is confirmed
+            if (!user.EmailConfirmed)
+            {
+                _logger.LogWarning("Login attempt with unconfirmed email for user: {Email}", request.Email);
+                return Unauthorized(new { message = "Email not confirmed. Please check your email for the confirmation link." });
+            }
+
+            // Validate password
+            if (!await _userManager.CheckPasswordAsync(user, request.Password))
+            {
+                _logger.LogWarning("Invalid password attempt for user: {Email}", request.Email);
+                return Unauthorized(new { message = "Invalid email or password" });
+            }
+
+            _logger.LogInformation("Password validated for user: {Email}", request.Email);
+
+            // Validate Turnstile token
+            // if (string.IsNullOrEmpty(request.TurnstileToken))
+            // {
+            //     _logger.LogWarning("Login attempt without Turnstile token for user: {Email}", request.Email);
+            //     return BadRequest(new { message = "Turnstile token is required" });
+            // }
+
+            // Check if user has 2FA enabled
+            if (user.TwoFactorEnabled)
+            {
+                _logger.LogInformation("User {Email} has 2FA enabled", request.Email);
+
+                // 2FA is enabled, check if code was provided
+                if (string.IsNullOrEmpty(request.TwoFactorCode))
+                {
+                    _logger.LogInformation("User {Email} provided no 2FA code, requesting it", request.Email);
+                    // No code provided, return 401 to prompt for code
+                    return Unauthorized(new
+                    {
+                        message = "Two-factor code required",
+                        requiresTwoFactor = true,
+                        email = user.Email
+                    });
+                }
+
+                // Validate the 2FA code
+                if (user.TwoFactorSecretKey == null)
+                {
+                    _logger.LogError("User {UserId} ({Email}) has 2FA enabled but no secret key stored", user.Id, user.Email);
+                    return BadRequest(new { message = "2FA configuration error. Please contact support." });
+                }
+
+                _logger.LogInformation("Validating 2FA code for user {Email}. Code length: {CodeLength}",
+                    request.Email, request.TwoFactorCode?.Length);
+
+                // Validate TOTP code
+                var isValid = _twoFactorAuthService.ValidateOtpCode(user.TwoFactorSecretKey, request.TwoFactorCode);
+                _logger.LogInformation("2FA code validation result for {Email}: {Valid}", request.Email, isValid);
+
+                if (!isValid)
+                {
+                    _logger.LogWarning("Invalid 2FA code provided by user: {Email}", request.Email);
+                    return Unauthorized(new { message = "Invalid two-factor code" });
+                }
+            }
+
+            // Create JWT token
+            var claims = new List<Claim>
+            {
+                new Claim(ClaimTypes.NameIdentifier, user.Id),
+                new Claim(ClaimTypes.Email, user.Email!),
+                new Claim(ClaimTypes.Name, user.Name),
+                new Claim("TwoFactorEnabled", user.TwoFactorEnabled.ToString())
+            };
+
+            var roles = await _userManager.GetRolesAsync(user);
+            foreach (var role in roles)
+            {
+                claims.Add(new Claim(ClaimTypes.Role, role));
+            }
+
+            _logger.LogInformation("Creating JWT token for user {UserId} ({Email}) with claims: NameIdentifier={NameIdentifier}",
+                user.Id, user.Email, user.Id);
+
             var accessToken = _tokenService.GenerateAccessToken(claims);
             var refreshToken = _tokenService.GenerateRefreshToken();
-            
-            _logger.LogInformation("JWT token generated successfully for user {Email}. Token length: {TokenLength}", 
+
+            _logger.LogInformation("JWT token generated successfully for user {Email}. Token length: {TokenLength}",
                 user.Email, accessToken?.Length ?? 0);
 
             // Store refresh token in database
             await _userManager.SetAuthenticationTokenAsync(
-                user, 
-                "ReservacieAPI", 
-                "RefreshToken", 
+                user,
+                "ReservacieAPI",
+                "RefreshToken",
                 refreshToken);
 
             _logger.LogInformation("Refresh token stored for user {Email}", user.Email);
@@ -219,10 +229,21 @@ public class AuthController : ControllerBase
             _logger.LogInformation("Login successful for user {Email}", user.Email);
             return Ok(response);
         }
+        catch (Exception ex) when (IsDatabaseUnavailableException(ex))
+        {
+            _logger.LogError(ex, "Database unavailable during login for {Email}", request.Email);
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new
+            {
+                message = "The database is temporarily unavailable. Please try again shortly."
+            });
+        }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error generating JWT token for user {Email}", user.Email);
-            return BadRequest(new { message = "Error during login. Please try again.", error = ex.Message });
+            _logger.LogError(ex, "Unexpected error during login for {Email}", request.Email);
+            return StatusCode(StatusCodes.Status500InternalServerError, new
+            {
+                message = "Error during login. Please try again."
+            });
         }
     }
 
@@ -242,13 +263,11 @@ public class AuthController : ControllerBase
 
         try
         {
-            // Get principal from expired access token
             var principal = _tokenService.GetPrincipalFromExpiredToken(request.AccessToken);
-            var userId = principal.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier);
 
             if (string.IsNullOrEmpty(userId))
             {
-                _logger.LogWarning("Could not extract user ID from token");
                 return Unauthorized(new { message = "Invalid token" });
             }
 
@@ -261,8 +280,8 @@ public class AuthController : ControllerBase
 
             // Verify the refresh token matches what's stored
             var storedRefreshToken = await _userManager.GetAuthenticationTokenAsync(
-                user, 
-                "ReservacieAPI", 
+                user,
+                "ReservacieAPI",
                 "RefreshToken");
 
             if (storedRefreshToken != request.RefreshToken)
@@ -310,6 +329,22 @@ public class AuthController : ControllerBase
             _logger.LogError(ex, "Error refreshing token");
             return BadRequest(new { message = "Error refreshing token. Please try again." });
         }
+    }
+
+    private static bool IsDatabaseUnavailableException(Exception exception)
+    {
+        if (exception is TimeoutException or NpgsqlException)
+        {
+            return true;
+        }
+
+        if (exception is InvalidOperationException invalidOperationException &&
+            invalidOperationException.Message.Contains("transient failure", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return exception.InnerException is not null && IsDatabaseUnavailableException(exception.InnerException);
     }
 
     [HttpPost("forgotPassword")]

@@ -3,6 +3,8 @@ WORKDIR /app
 
 COPY publish/ .
 
+RUN mkdir -p /tmp/rezervacie-api/DataProtection-Keys
+
 ENV ASPNETCORE_HTTP_PORTS=8080
 EXPOSE 8080
 
