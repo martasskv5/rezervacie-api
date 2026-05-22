@@ -75,7 +75,7 @@ builder.Services.AddAuthentication(options =>
                     .Replace("\n", " ")
                     .Replace("\r", " ")
                     .Replace("\t", " ");
-                context.Response.Headers.Add("X-Debug-Error", sanitizedMessage);
+                context.Response.Headers["X-Debug-Error"] = sanitizedMessage;
                 return Task.CompletedTask;
             }
         };
@@ -119,6 +119,7 @@ builder.Services.AddScoped<ITokenService, TokenService>();
 
 // Cloudflare Turnstile service for bot protection
 builder.Services.AddHttpClient<TurnstileService>();
+builder.Services.AddScoped<TurnstileFilter>();
 
 // Persist Data Protection keys in a configurable directory for container scenarios.
 // This prevents key loss on container recreation when a volume is mounted.
