@@ -13,6 +13,19 @@ using System.IO;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Configure CORS for frontend (development)
+var allowedOrigins = builder.Configuration["AllowedOrigins"] ?? "http://localhost:4200";
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("AllowFrontend", policy =>
+    {
+        policy.WithOrigins(allowedOrigins.Split(';'))
+              .AllowAnyHeader()
+              .AllowAnyMethod()
+              .AllowCredentials();
+    });
+});
+
 // Add services to the container.
 var connectionString = builder.Configuration.GetConnectionString("default")
     ?? throw new InvalidOperationException("Connection string 'default' was not found.");
@@ -206,7 +219,24 @@ if (enableHttpsRedirect)
     app.UseHttpsRedirection();
 }
 
+var imageFilesPath = Path.Combine(builder.Environment.ContentRootPath, "www", "rezervacie-images");
+if (!Directory.Exists(imageFilesPath))
+{
+    Directory.CreateDirectory(imageFilesPath);
+}
+
+app.UseStaticFiles(new StaticFileOptions
+{
+    FileProvider = new PhysicalFileProvider(imageFilesPath),
+    RequestPath = "/images"
+});
+
 // Use these middlewares before app.MapControllers()
+app.UseAuthentication();
+app.UseAuthorization();
+
+// Enable CORS early in the pipeline
+app.UseCors("AllowFrontend");
 
 app.UseAuthentication();
 app.UseAuthorization();

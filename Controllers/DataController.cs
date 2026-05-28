@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Rezervacie.Api.Models;
 using Rezervacie.Api.Constants;
 using Rezervacie.Api.Models.DTOs;
@@ -125,6 +126,11 @@ public class DataController : ControllerBase
 
     Guid? Slug2Id(string slug)
     {
+        if (Guid.TryParse(slug, out var guid))
+        {
+            return guid;
+        }
+
         var property = _context.Properties.FirstOrDefault(p => p.Slug == slug);
         return property?.Id;
     }
@@ -203,15 +209,32 @@ public class DataController : ControllerBase
             return BadRequest("Slug parameter is required.");
         }
 
-        var properties = _context.Properties.ToList();
+        var property = _context.Properties
+            .AsNoTracking()
+            .FirstOrDefault(p => p.Slug == slug || p.Id.ToString() == slug);
 
-        properties = [.. properties.Where(p => p.Slug == slug)];
-
-        if (properties.Count == 0)
+        if (property is null)
         {
             return NotFound("Property with the given slug not found.");
         }
-        return Ok(properties[0]);
+
+        var dto = new Get.Properties(
+            property.Id,
+            property.OwnerId,
+            property.Title,
+            property.Description,
+            property.PricePerNight,
+            property.MaxGuests,
+            property.MinGuests,
+            property.City,
+            property.Address,
+            property.Latitude,
+            property.Longitude,
+            property.IsActive,
+            property.Slug
+        );
+
+        return Ok(dto);
     }
 
     [HttpGet("{slug}/amenities")]
