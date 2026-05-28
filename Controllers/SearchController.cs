@@ -47,6 +47,31 @@ public class SearchController : ControllerBase
                                          || EF.Functions.ILike(p.Description, $"%{dest}%"));
             }
 
+            if (request.Adults + request.Children > 0)
+            {
+                var guestCount = request.Adults + request.Children;
+                query = query.Where(p => p.MaxGuests >= guestCount);
+            }
+
+            if (request.CheckIn.HasValue && request.CheckOut.HasValue)
+            {
+                var checkIn = request.CheckIn.Value.Date;
+                var checkOut = request.CheckOut.Value.Date;
+
+                if (checkIn >= checkOut)
+                {
+                    return BadRequest("Check-out must be later than check-in.");
+                }
+
+                query = query.Where(p => !db.Reservations.Any(r => r.PropertyId == p.Id
+                        && r.Status != "Cancelled"
+                        && r.CheckIn < checkOut
+                        && r.CheckOut > checkIn)
+                    && !db.AvailabilityOverrides.Any(o => o.PropertyId == p.Id
+                        && o.StartDate < checkOut
+                        && o.EndDate > checkIn));
+            }
+
             var total = await query.CountAsync();
 
             var items = await query
@@ -62,7 +87,10 @@ public class SearchController : ControllerBase
                     pricePerNight = p.PricePerNight,
                     maxGuests = p.MaxGuests,
                     imageUrl = db.PropertyImages
-                        .Where(img => img.PropertyId == p.Id && img.IsPrimary)
+                        .Where(img => img.PropertyId == p.Id)
+                        .OrderByDescending(img => img.IsPrimary)
+                        .ThenBy(img => img.SortOrder)
+                        .ThenBy(img => img.Id)
                         .Select(img => img.ImageUrl)
                         .FirstOrDefault()
                 })
