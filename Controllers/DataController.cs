@@ -281,6 +281,22 @@ public class DataController : ControllerBase
         return Ok(images);
     }
 
+    [HttpGet("menu/regions")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(IEnumerable<string>))]
+    public ActionResult<IEnumerable<string>> GetMenuRegions()
+    {
+        var regions = _context.Properties
+            .AsNoTracking()
+            .Where(p => p.IsActive && !string.IsNullOrEmpty(p.City))
+            .Select(p => p.City.Trim())
+            .Distinct()
+            .OrderBy(c => c)
+            .Take(50)
+            .ToList();
+
+        return Ok(regions);
+    }
+
     static bool ValidatePropertySetup(Setup.PropertySetupRequest property)
     {
         if (
