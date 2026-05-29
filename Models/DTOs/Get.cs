@@ -2,7 +2,7 @@ namespace Rezervacie.Api.Models.DTOs.Get;
 
 public record Properties(
     Guid Id,
-    Guid OwnerId,
+    string OwnerId,
     string Title,
     string Description,
     decimal PricePerNight,
