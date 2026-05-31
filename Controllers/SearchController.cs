@@ -61,7 +61,8 @@ public class SearchController : ControllerBase
                         pattern));
             }
 
-            if (request.Adults + request.Children > 0)
+            var hasGuestFilters = Request.Query.ContainsKey("adults") || Request.Query.ContainsKey("children");
+            if (hasGuestFilters && request.Adults + request.Children > 0)
             {
                 var guestCount = request.Adults + request.Children;
                 query = query.Where(p => p.MaxGuests >= guestCount);
