@@ -14,6 +14,8 @@ using Get = Rezervacie.Api.Models.DTOs.Get;
 using Patch = Rezervacie.Api.Models.DTOs.Patch;
 using Post = Rezervacie.Api.Models.DTOs.Post;
 using Delete = Rezervacie.Api.Models.DTOs.Delete;
+using System.Globalization;
+using System.Text;
 
 namespace Rezervacie.Api.Controllers;
 
@@ -21,6 +23,9 @@ namespace Rezervacie.Api.Controllers;
 [ApiController]
 public class SearchController : ControllerBase
 {
+    private const string SearchSourceCharacters = "áäčďéíĺľňóôŕšťúýžÁÄČĎÉÍĹĽŇÓÔŔŠŤÚÝŽ";
+    private const string SearchTargetCharacters = "aacdeillnoorstuyzAACDEILLNOORSTUYZ";
+
     private readonly ApplicationDbContext db;
     private readonly ILogger<SearchController> _logger;
     private readonly IConfiguration _configuration;
@@ -41,10 +46,19 @@ public class SearchController : ControllerBase
 
             if (!string.IsNullOrWhiteSpace(request.Destination))
             {
-                var dest = request.Destination.Trim();
-                query = query.Where(p => EF.Functions.ILike(p.City, $"%{dest}%")
-                                         || EF.Functions.ILike(p.Title, $"%{dest}%")
-                                         || EF.Functions.ILike(p.Description, $"%{dest}%"));
+                var dest = NormalizeSearchText(request.Destination);
+                var pattern = $"%{dest}%";
+
+                query = query.Where(p =>
+                    EF.Functions.Like(
+                        ApplicationDbContext.Translate(p.City.ToLower(), SearchSourceCharacters, SearchTargetCharacters),
+                        pattern)
+                    || EF.Functions.Like(
+                        ApplicationDbContext.Translate(p.Title.ToLower(), SearchSourceCharacters, SearchTargetCharacters),
+                        pattern)
+                    || EF.Functions.Like(
+                        ApplicationDbContext.Translate(p.Description.ToLower(), SearchSourceCharacters, SearchTargetCharacters),
+                        pattern));
             }
 
             if (request.Adults + request.Children > 0)
@@ -103,5 +117,26 @@ public class SearchController : ControllerBase
             _logger.LogError(ex, "Error while searching properties");
             return StatusCode(500, "An error occurred while searching");
         }
+    }
+
+    private static string NormalizeSearchText(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return string.Empty;
+        }
+
+        var normalized = value.Trim().ToLowerInvariant().Normalize(NormalizationForm.FormD);
+        var builder = new StringBuilder(normalized.Length);
+
+        foreach (var character in normalized)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(character) != UnicodeCategory.NonSpacingMark)
+            {
+                builder.Append(character);
+            }
+        }
+
+        return builder.ToString().Normalize(NormalizationForm.FormC);
     }
 }
