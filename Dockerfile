@@ -1,6 +1,8 @@
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine AS runtime
 WORKDIR /app
 
+RUN apk add --no-cache krb5-libs
+
 COPY publish/ .
 
 RUN mkdir -p /tmp/rezervacie-api/DataProtection-Keys
