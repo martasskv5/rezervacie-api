@@ -14,6 +14,9 @@ namespace Rezervacie.Api.Data
 
         }
 
+        public static string Translate(string input, string sourceCharacters, string targetCharacters)
+            => throw new NotSupportedException();
+
         public DbSet<Reservations> Reservations { get; set; }
         public DbSet<Amenities> Amenities { get; set; }
         public DbSet<AvailabilityOverrides> AvailabilityOverrides { get; set; }
@@ -22,5 +25,15 @@ namespace Rezervacie.Api.Data
         public DbSet<PropertyImages> PropertyImages { get; set; }
         public DbSet<AnalyticsEvents> AnalyticsEvents { get; set; }
         public DbSet<PropertyAuditLog> PropertyAuditLogs { get; set; }
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            base.OnModelCreating(modelBuilder);
+
+            modelBuilder
+                .HasDbFunction(() => Translate(default!, default!, default!))
+                .HasName("translate")
+                .IsBuiltIn();
+        }
     }
 }

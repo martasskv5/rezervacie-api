@@ -2,7 +2,7 @@ namespace Rezervacie.Api.Models.DTOs.Get;
 
 public record Properties(
     Guid Id,
-    Guid OwnerId,
+    string OwnerId,
     string Title,
     string Description,
     decimal PricePerNight,
@@ -157,3 +157,14 @@ public enum PropertyStatus
     Inactive = 1,
     Archived = 2
 }
+
+// DTO used for search requests (bound from query string)
+public record SearchRequest(
+    string? Destination = null,
+    DateTime? CheckIn = null,
+    DateTime? CheckOut = null,
+    int Adults = 2,
+    int Children = 0,
+    int Page = 1,
+    int PageSize = 10
+);
